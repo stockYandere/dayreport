@@ -10,11 +10,9 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.view.MotionEvent;
-import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
-import android.widget.OverScroller;
 import com.dongwon.sleeptimeline.DashboardView;
 import com.dongwon.sleeptimeline.Models;
 import java.text.SimpleDateFormat;
@@ -57,12 +55,8 @@ final class DashboardView extends View {
     private String errorMessage;
     private final RectF firstNavRect;
     private final Map<Long, List<HourlyBucket>> hourlyBucketsByDay;
-    private float lastTouchX;
     private boolean loading;
-    private final int maximumFlingVelocity;
-    private final int minimumFlingVelocity;
     private boolean moved;
-    private boolean needsTimelinePosition;
     private final RectF nextPageRect;
     private int page;
     private final Paint paint;
@@ -83,13 +77,8 @@ final class DashboardView extends View {
     private org.json.JSONArray sleepRecords=new org.json.JSONArray();
     private int selectedDay;
     private final SimpleDateFormat timeFormat;
-    private float timelineContentWidth;
-    private boolean timelineGesture;
     private final RectF timelineRect;
-    private float timelineScrollX;
-    private final OverScroller timelineScroller;
     private final int touchSlop;
-    private VelocityTracker velocityTracker;
     private final RectF[] weekBarRects;
 
     interface Actions {
@@ -147,7 +136,6 @@ final class DashboardView extends View {
         this.days = new ArrayList();
         this.selectedDay = 6;
         this.appsPerPage = 4;
-        this.needsTimelinePosition = true;
         this.clockRefresh = new Runnable() { // from class: com.dongwon.sleeptimeline.DashboardView.1
             @Override // java.lang.Runnable
             public void run() {
@@ -156,14 +144,11 @@ final class DashboardView extends View {
             }
         };
         this.actions = actions;
+        compactAcross=context.getSharedPreferences("settings",0).getBoolean("hoursAcross",false);
         setBackgroundColor(BG);
         setFocusable(true);
         ViewConfiguration viewConfiguration = ViewConfiguration.get(context);
-        this.minimumFlingVelocity = viewConfiguration.getScaledMinimumFlingVelocity();
-        this.maximumFlingVelocity = viewConfiguration.getScaledMaximumFlingVelocity();
         this.touchSlop = viewConfiguration.getScaledTouchSlop();
-        this.timelineScroller = new OverScroller(context);
-        this.timelineScroller.setFriction(ViewConfiguration.getScrollFriction() * 0.55f);
         for (int i = 0; i < 7; i++) {
             this.dateRects[i] = new RectF();
             this.weekBarRects[i] = new RectF();
@@ -213,7 +198,6 @@ final class DashboardView extends View {
         this.selectedDay = Math.max(0, this.days.size() - 1);
         for(int n=0;n<this.days.size();n++)if(this.days.get(n).dayStart==chosen)this.selectedDay=n;
         this.appListPage = 0;
-        this.needsTimelinePosition = true;
         this.loading = false;
         this.errorMessage = null;
         invalidate();
@@ -229,6 +213,10 @@ final class DashboardView extends View {
     protected void onDraw(Canvas canvas) {
         Canvas canvas2;
         super.onDraw(canvas);
+        grid=null;
+        timelineRect.setEmpty();
+        axisSwitch.setEmpty();
+        sleepGapRect.setEmpty();
         canvas.drawColor(BG);
         float dp = dp(14.0f);
         float width = getWidth() - dp(14.0f);
@@ -295,140 +283,167 @@ final class DashboardView extends View {
     }
 
     private void drawTimelinePage(Canvas canvas, Models.DayRecord dayRecord, float f, float f2, float f3, float f4) {
-        RectF rectF = new RectF(f, f3, f2, dp(62.0f) + f3);
-        drawRoundRect(canvas, rectF, dp(18.0f), CARD);
-        float f5 = (f2 - f) / 3.0f;
-        drawCompactMetric(canvas, "첫 사용", valueTime(dayRecord.firstUse), f + (0.5f * f5), f3 + dp(17.0f));
-        drawCompactMetric(canvas, "마지막", valueTime(dayRecord.lastUse), f + (1.5f * f5), f3 + dp(17.0f));
-        drawCompactMetric(canvas, "실사용", formatDuration(dayRecord.uniqueDuration), f + (2.5f * f5), f3 + dp(17.0f));
-        this.paint.setColor(LINE);
-        this.paint.setStrokeWidth(dp(1.0f));
-        float f6 = f + f5;
-        canvas.drawLine(f6, f3 + dp(12.0f), f6, f3 + dp(50.0f), this.paint);
-        float f7 = f + (f5 * 2.0f);
-        canvas.drawLine(f7, f3 + dp(12.0f), f7, f3 + dp(50.0f), this.paint);
-        float dp = rectF.bottom + dp(6.0f);
-        sleepGapRect.set(f,dp,f2,dp(30.0f)+dp);
-        long[] gap=unusedGap(dayRecord);gapStart=gap[0];gapEnd=gap[1];
-        drawRoundRect(canvas,sleepGapRect,dp(11.0f),-15657182);
-        String action="후보 보기";
-        float buttonLeft=f2-dp(65.0f);
-        drawText(canvas,ellipsizeToWidth(buildUnusedNote(dayRecord),buttonLeft-f-dp(18.0f),10.0f),f+dp(10.0f),dp+dp(20.0f),10.0f,BLUE,true,Paint.Align.LEFT);
-        if(true){
+        boolean compact=f4-f3<dp(340);
+        if(!compact){
+            RectF rectF = new RectF(f, f3, f2, dp(62.0f) + f3);
+            drawRoundRect(canvas, rectF, dp(18.0f), CARD);
+            float f5 = (f2 - f) / 3.0f;
+            drawCompactMetric(canvas, "첫 사용", valueTime(dayRecord.firstUse), f + (0.5f * f5), f3 + dp(17.0f));
+            drawCompactMetric(canvas, "마지막", valueTime(dayRecord.lastUse), f + (1.5f * f5), f3 + dp(17.0f));
+            drawCompactMetric(canvas, "실사용", formatDuration(dayRecord.uniqueDuration), f + (2.5f * f5), f3 + dp(17.0f));
+            this.paint.setColor(LINE);
+            this.paint.setStrokeWidth(dp(1.0f));
+            float f6 = f + f5;
+            canvas.drawLine(f6, f3 + dp(12.0f), f6, f3 + dp(50.0f), this.paint);
+            float f7 = f + (f5 * 2.0f);
+            canvas.drawLine(f7, f3 + dp(12.0f), f7, f3 + dp(50.0f), this.paint);
+        }else if(f4-f3>=dp(150)){
+            String summary="첫 사용 "+valueTime(dayRecord.firstUse)+"   마지막 "+valueTime(dayRecord.lastUse)+"   실사용 "+formatDuration(dayRecord.uniqueDuration);
+            drawText(canvas,summary,(f+f2)/2,f3+dp(15),10,TEXT,true,Paint.Align.CENTER);
+        }
+        float dp = f3 + dp(compact?(f4-f3>=dp(150)?24:0):68);
+        if(f4-f3>=dp(110)){
+            sleepGapRect.set(f,dp,f2,dp(30.0f)+dp);
+            long[] gap=unusedGap(dayRecord);gapStart=gap[0];gapEnd=gap[1];
+            drawRoundRect(canvas,sleepGapRect,dp(11.0f),-15657182);
+            String action="수면 보기";
+            float buttonLeft=f2-dp(65.0f);
+            drawText(canvas,ellipsizeToWidth(buildUnusedNote(dayRecord),buttonLeft-f-dp(18.0f),10.0f),f+dp(10.0f),dp+dp(20.0f),10.0f,BLUE,true,Paint.Align.LEFT);
             drawRoundRect(canvas,new RectF(buttonLeft,dp+dp(3.0f),f2-dp(4.0f),dp+dp(27.0f)),dp(8.0f),BLUE_DARK);
             drawText(canvas,action,(buttonLeft+f2-dp(4.0f))/2,dp+dp(19.0f),10.0f,TEXT,true,Paint.Align.CENTER);
         }
-        float dp2 = dp + dp(36.0f);
-        drawRoundRect(canvas, new RectF(f, dp2, f2, f4), dp(20.0f), CARD);
-        drawText(canvas, this.dateTitleFormat.format(new Date(dayRecord.dayStart)) + " · 24시간", dp(16.0f) + f, dp(27.0f) + dp2, 15.0f, TEXT, true, Paint.Align.LEFT);
-        drawText(canvas, "0–60분 · 10분마다 최다 앱", f2 - dp(16.0f), dp2 + dp(27.0f), 9.0f, MUTED, false, Paint.Align.RIGHT);
-        this.timelineRect.set(dp(14.0f) + f, dp2 + dp(42.0f), f2 - dp(14.0f), f4 - dp(34.0f));
-        drawHourlyTimeline(canvas, dayRecord, this.timelineRect);
-        drawTimelineLegend(canvas, dayRecord, f + dp(16.0f), f4 - dp(10.0f), f2 - dp(16.0f));
+        float cardTop = sleepGapRect.isEmpty()?f3:sleepGapRect.bottom+dp(6);
+        drawRoundRect(canvas,new RectF(f,cardTop,f2,f4),dp(16),CARD);
+        boolean shortCard = f4-cardTop < dp(185);
+        float header = shortCard ? 0 : dp(36);
+        float footer = f4-cardTop < dp(110) ? 0 : dp(26);
+        timelineRect.set(f+dp(10),cardTop+header,f2-dp(10),f4-footer);
+        if (timelineRect.height() < dp(44)) return;
+        boolean wide = timelineRect.width() >= dp(600);
+        boolean across = wide || compactAcross || timelineRect.height() < dp(196);
+        if (!shortCard) {
+            String title = dateTitleFormat.format(new Date(dayRecord.dayStart)) + " · 24시간";
+            drawText(canvas,title,f+dp(12),cardTop+dp(23),13,TEXT,true,Paint.Align.LEFT);
+            if (!wide && timelineRect.height() >= dp(196)) {
+                axisSwitch.set(f2-dp(84),cardTop+dp(3),f2-dp(8),cardTop+dp(33));
+                drawRoundRect(canvas,axisSwitch,dp(9),CARD_2);
+                drawText(canvas,across?"세로 보기":"가로 보기",axisSwitch.centerX(),axisSwitch.centerY()+dp(4),11,BLUE,true,Paint.Align.CENTER);
+            }
+        }
+        drawHourlyTimeline(canvas,dayRecord,new RectF(timelineRect),across);
+        if (footer>0) drawTimelineLegend(canvas,dayRecord,f+dp(12),f4-dp(9),f2-dp(12));
     }
 
-    private void drawHourlyTimeline(Canvas canvas, Models.DayRecord dayRecord, RectF rectF) {
-        drawRoundRect(canvas, rectF, dp(10.0f), -15921130);
-        float dp = dp(64.0f);
-        this.timelineContentWidth = 24.0f * dp;
-        float max = Math.max(0.0f, this.timelineContentWidth - rectF.width());
-        int i = 0;
-        if (this.needsTimelinePosition) {
-            if (isToday(dayRecord.dayStart)) {
-                this.timelineScrollX = clamp(((Calendar.getInstance().get(11) * dp) + (dp / 2.0f)) - (rectF.width() / 2.0f), 0.0f, max);
-            } else {
-                this.timelineScrollX = clamp(((dayRecord.firstUse < 0 ? 0 : (int) ((dayRecord.firstUse - dayRecord.dayStart) / HOUR_MS)) - 0.5f) * dp, 0.0f, max);
+    // 같은 좌표계를 그리기와 터치에 사용한다. 작은 화면은 오전·오후를 나란히 놓는다.
+    static final class HourGrid {
+        final boolean across;
+        final int columns, rows;
+        final float width, height;
+        HourGrid(boolean across,float width,float height,float density) {
+            this.across=across;
+            columns=across?24:height<24*17*density?2:1;
+            rows=24/columns;
+            this.width=width/columns;
+            this.height=height/rows;
+        }
+        int hourAt(float x,float y) {
+            if (x<0 || y<0 || x>=width*columns || y>=height*rows) return -1;
+            return (int)(x/width)*rows+(int)(y/height);
+        }
+    }
+    private HourGrid grid;
+    private final RectF axisSwitch = new RectF();
+    private boolean compactAcross;
+
+    private void drawHourlyTimeline(Canvas canvas,Models.DayRecord day,RectF area,boolean across) {
+        float ruler = across ? dp(16) : dp(19);
+        grid = new HourGrid(across,area.width()-(across?ruler:0),area.height()-(across?0:ruler),dp(1));
+        float x0=area.left+(across?ruler:0), y0=area.top+(across?0:ruler);
+        timelineRect.left=x0;
+        timelineRect.top=y0;
+        float w=grid.width,h=grid.height;
+        float label=across?dp(18):dp(25);
+        int current=isToday(day.dayStart)?Calendar.getInstance().get(Calendar.HOUR_OF_DAY):-1;
+        if (across) {
+            for (int m=0;m<=60;m+=h<dp(95)?30:10) {
+                float y=y0+dp(5)+(h-label-dp(10))*m/60;
+                drawText(canvas,""+m,x0-dp(4),y+dp(3),9,MUTED,false,Paint.Align.RIGHT);
             }
-            this.needsTimelinePosition = false;
         } else {
-            this.timelineScrollX = clamp(this.timelineScrollX, 0.0f, max);
-        }
-        canvas.save();
-        canvas.clipRect(rectF);
-        this.paint.setStrokeWidth(dp(1.0f));
-        while (i <= 3) {
-            float dp2 = rectF.top + dp(22.0f) + (((rectF.height() - dp(62.0f)) * i) / 3.0f);
-            this.paint.setColor(i == 3 ? LINE : -14538701);
-            canvas.drawLine(rectF.left, dp2, rectF.right, dp2, this.paint);
-            i++;
-        }
-        drawHourlyBars(canvas, dayRecord, rectF, dp);
-        canvas.restore();
-        for (int minute = 0; minute <= 60; minute += 20) {
-            float y = rectF.top + dp(22.0f) + ((rectF.height() - dp(62.0f)) * minute) / 60.0f;
-            drawText(canvas, String.valueOf(minute), rectF.left + dp(2.0f), y + (minute == 0 ? dp(9.0f) : -dp(2.0f)), 7.5f, SUBTLE, false, Paint.Align.LEFT);
-        }
-        drawTimelineScrollThumb(canvas, rectF);
-    }
-
-    // 막대 하나 = 한 시간. 위쪽 끝이 정각, 아래쪽 끝이 60분. 10분 칸마다 최다 앱 하나를 실제 쓴 분 위치에.
-    private void drawHourlyBars(Canvas canvas, Models.DayRecord dayRecord, RectF area, float slot) {
-        float top = area.top + dp(22.0f);
-        float bottom = area.bottom - dp(40.0f);
-        float barWidth = dp(38.0f);
-        float radius = dp(12.0f);
-        int currentHour = isToday(dayRecord.dayStart) ? Calendar.getInstance().get(Calendar.HOUR_OF_DAY) : -1;
-        for (int hour = 0; hour < 24; hour++) {
-            float center = area.left + hour * slot + slot / 2.0f - this.timelineScrollX;
-            if (center + barWidth < area.left || center - barWidth > area.right) {
-                continue;
-            }
-            boolean current = hour == currentHour;
-            if (current) {
-                drawRoundRect(canvas, new RectF(center - slot / 2.0f + dp(5.0f), top - dp(8.0f), center + slot / 2.0f - dp(5.0f), area.bottom - dp(6.0f)), dp(15.0f), 622686184);
-            }
-            RectF bar = new RectF(center - barWidth / 2.0f, top, center + barWidth / 2.0f, bottom);
-            drawRoundRect(canvas, bar, radius, -15262683);
-            HourlyBucket bucket = hourlyBucket(dayRecord, hour);
-            drawSleep(canvas, dayRecord.dayStart + hour * HOUR_MS, bar, radius);
-            drawTenMinuteSlots(canvas, tenMinuteSlots(dayRecord, hour), dayRecord.dayStart + hour * HOUR_MS, bar, radius);
-            this.paint.setStyle(Paint.Style.STROKE);
-            this.paint.setStrokeWidth(dp(current ? 2.5f : 1.0f));
-            this.paint.setColor(current ? BLUE : bucket.apps.isEmpty() ? -13617082 : -10523779);
-            canvas.drawRoundRect(bar, radius, radius, this.paint);
-            this.paint.setStyle(Paint.Style.FILL);
-            if (current) {
-                drawRoundRect(canvas, new RectF(center - dp(18.0f), area.bottom - dp(32.0f), center + dp(18.0f), area.bottom - dp(7.0f)), dp(10.0f), BLUE_DARK);
-            }
-            drawText(canvas, String.format(Locale.KOREA, "%02d", hour), center, area.bottom - dp(16.0f), 10.0f, current ? BLUE : bucket.apps.isEmpty() ? SUBTLE : TEXT, current || !bucket.apps.isEmpty(), Paint.Align.CENTER);
-        }
-    }
-
-    // 한 시간을 10분 칸 6개로 나누고, 칸마다 가장 많이 쓴 앱 하나만 그 앱을 실제로 쓴 분 위치에 칠한다.
-    // 예: 10–20분 칸의 최다 앱을 14분부터 20분까지 썼으면 14–20분 자리만 칠한다. 다른 앱은 그리지 않는다.
-    private void drawTenMinuteSlots(Canvas canvas, Models.AppTotal[] slots, long hourStart, RectF bar, float radius) {
-        float scale = bar.height() / HOUR_MS;
-        Path path = new Path();
-        path.addRoundRect(bar, radius, radius, Path.Direction.CW);
-        canvas.save();
-        canvas.clipPath(path);
-        for (int i = 0; i < SLOTS_PER_HOUR; i++) {
-            if (slots[i] == null) {
-                continue;
-            }
-            this.paint.setColor(slots[i].app.color);
-            for (long[] span : slotSpans(slots[i], hourStart, i)) {
-                float y1 = bar.top + (span[0] - hourStart) * scale;
-                canvas.drawRect(bar.left, y1, bar.right, Math.max(y1 + dp(2.0f), bar.top + (span[1] - hourStart) * scale), this.paint);
-            }
-        }
-        canvas.restore();
-        for (int i = 0; i < SLOTS_PER_HOUR; i++) {
-            if (slots[i] == null) {
-                continue;
-            }
-            int ink = labelColor(slots[i].app.color);
-            for (long[] span : slotSpans(slots[i], hourStart, i)) {
-                float y1 = bar.top + (span[0] - hourStart) * scale, y2 = bar.top + (span[1] - hourStart) * scale;
-                String range = minuteRange(span[0], span[1], hourStart);
-                if (y2 - y1 >= dp(27.0f)) {
-                    drawText(canvas, ellipsize(slots[i].app.label, 4), bar.centerX(), (y1 + y2) / 2.0f - dp(1.5f), 8.0f, ink, false, Paint.Align.CENTER);
-                    drawText(canvas, range, bar.centerX(), (y1 + y2) / 2.0f + dp(9.0f), 8.5f, ink, true, Paint.Align.CENTER);
-                } else if (y2 - y1 >= dp(12.0f)) {
-                    drawText(canvas, range, bar.centerX(), (y1 + y2) / 2.0f + dp(3.0f), 8.5f, ink, true, Paint.Align.CENTER);
+            for (int col=0;col<grid.columns;col++) {
+                float left=x0+col*w+label;
+                for (int m=0;m<=60;m+=w<dp(190)?20:10) {
+                    float x=left+(w-label-dp(8))*m/60;
+                    drawText(canvas,""+m,x,y0-dp(5),9,MUTED,false,Paint.Align.CENTER);
                 }
             }
         }
+        for (int hour=0;hour<24;hour++) {
+            float x=x0+hour/grid.rows*w, y=y0+hour%grid.rows*h;
+            boolean now=hour==current;
+            float gap=across?Math.min(dp(3),w*.10f):Math.min(dp(2),h*.09f);
+            RectF bar=across?new RectF(x+gap,y+dp(5),x+w-gap,y+h-label-dp(5))
+                            :new RectF(x+label,y+gap,x+w-dp(8),y+h-gap);
+            float r=Math.min(dp(4),Math.min(bar.width(),bar.height())*.25f);
+            drawRoundRect(canvas,bar,r,0xff202c3c);
+            paint.setStrokeWidth(dp(.8f));
+            paint.setColor(0xff425268);
+            for(int i=1;i<6;i++) {
+                float tx=bar.left+bar.width()*i/6,ty=bar.top+bar.height()*i/6;
+                if(across)canvas.drawLine(bar.left,ty,bar.right,ty,paint);
+                else canvas.drawLine(tx,bar.top,tx,bar.bottom,paint);
+            }
+            long start=day.dayStart+hour*HOUR_MS;
+            Path clip=new Path();
+            clip.addRoundRect(bar,r,r,Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(clip);
+            for(long[] span:sleepIn(sleepSpans,start,start+HOUR_MS)){
+                boolean nap=span[2]==1;
+                drawSpan(canvas,bar,across,start,span,nap?NAP_COLOR:SLEEP_COLOR,nap?"낮잠":"수면",true);
+            }
+            Models.AppTotal[] slots=tenMinuteSlots(day,hour);
+            for(int i=0;i<slots.length;i++)if(slots[i]!=null){
+                for(long[] span:slotSpans(slots[i],start,i)){
+                    drawSpan(canvas,bar,across,start,span,slots[i].app.color,slots[i].app.label,false);
+                }
+            }
+            canvas.restore();
+            if(now){
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1.5f));
+                paint.setColor(BLUE);
+                canvas.drawRoundRect(bar,r,r,paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            boolean dense=across && w<sp(16);
+            if(!dense || hour%2==0 || now){
+                String name=dense?String.valueOf(hour):String.format(Locale.KOREA,"%02d",hour);
+                float font=dense?Math.min(9,w/sp(1)/1.25f):10;
+                drawText(canvas,name,across?x+w/2:x+dp(10),across?y+h-dp(4):y+h/2+dp(3.5f),
+                        font,now?BLUE:hourlyBucket(day,hour).apps.isEmpty()?MUTED:TEXT,true,Paint.Align.CENTER);
+            }
+        }
+    }
+
+    private void drawSpan(Canvas canvas,RectF bar,boolean across,long start,long[] span,int color,String label,boolean isSleep){
+        float from=(float)(span[0]-start)/HOUR_MS,to=(float)(span[1]-start)/HOUR_MS;
+        RectF fill=new RectF(bar);
+        if(across){
+            fill.top+=bar.height()*from;
+            fill.bottom=Math.max(fill.top+dp(1),bar.top+bar.height()*to);
+        }else{
+            fill.left+=bar.width()*from;
+            fill.right=Math.max(fill.left+dp(1),bar.left+bar.width()*to);
+        }
+        paint.setColor(color);
+        canvas.drawRect(fill,paint);
+        if(fill.height()<sp(11)||fill.width()<sp(20))return;
+        String range=minuteRange(span[0],span[1],start);
+        String text=label+"  "+range;
+        if(textWidth(text,9)+dp(6)>fill.width())text=isSleep?label:range;
+        if(textWidth(text,9)+dp(5)<=fill.width())
+            drawText(canvas,text,fill.centerX(),fill.centerY()+sp(3),9,labelColor(color),true,Paint.Align.CENTER);
     }
 
     // 칸 안에서 그 앱을 쓴 구간(칸 경계로 자름). 1분 안에 다시 이어 쓴 것은 한 구간으로 합친다.
@@ -463,34 +478,6 @@ final class DashboardView extends View {
     }
 
     static final int SLEEP_COLOR = 0xFFAAA1FF, NAP_COLOR = 0xFF84D9CA;
-
-    // 확정한 수면·낮잠을 실제 시각 위치에 수면 색으로 칠하고 "수면"을 적는다. 앱 사용은 그 위에 그려 깬 때가 보인다.
-    private void drawSleep(Canvas canvas, long hourStart, RectF bar, float radius) {
-        List<long[]> spans = sleepIn(sleepSpans, hourStart, hourStart + HOUR_MS);
-        if (spans.isEmpty()) {
-            return;
-        }
-        float scale = bar.height() / HOUR_MS;
-        Path path = new Path();
-        path.addRoundRect(bar, radius, radius, Path.Direction.CW);
-        canvas.save();
-        canvas.clipPath(path);
-        for (long[] span : spans) {
-            this.paint.setColor(span[2] == 1 ? NAP_COLOR : SLEEP_COLOR);
-            canvas.drawRect(bar.left, bar.top + (span[0] - hourStart) * scale, bar.right, Math.max(bar.top + (span[0] - hourStart) * scale + dp(2.0f), bar.top + (span[1] - hourStart) * scale), this.paint);
-        }
-        canvas.restore();
-        for (long[] span : spans) {
-            float y1 = bar.top + (span[0] - hourStart) * scale, y2 = bar.top + (span[1] - hourStart) * scale;
-            String label = span[2] == 1 ? "낮잠" : "수면";
-            if (y2 - y1 >= dp(27.0f)) {
-                drawText(canvas, label, bar.centerX(), (y1 + y2) / 2.0f - dp(1.5f), 9.0f, BG, true, Paint.Align.CENTER);
-                drawText(canvas, minuteRange(span[0], span[1], hourStart), bar.centerX(), (y1 + y2) / 2.0f + dp(9.5f), 8.0f, BG, false, Paint.Align.CENTER);
-            } else if (y2 - y1 >= dp(12.0f)) {
-                drawText(canvas, label, bar.centerX(), (y1 + y2) / 2.0f + dp(3.0f), 8.5f, BG, true, Paint.Align.CENTER);
-            }
-        }
-    }
 
     // 확정 기록 중 [from, to)와 겹치는 부분. {시작, 끝, 낮잠이면 1}.
     static List<long[]> sleepIn(List<long[]> spans, long from, long to) {
@@ -547,18 +534,6 @@ final class DashboardView extends View {
             return false;
         }
         return true;
-    }
-
-    private void drawTimelineScrollThumb(Canvas canvas, RectF rectF) {
-        if (this.timelineContentWidth <= rectF.width()) {
-            return;
-        }
-        float dp = rectF.left + dp(10.0f);
-        float dp2 = (rectF.right - dp(10.0f)) - dp;
-        float max = Math.max(dp(42.0f), (rectF.width() * dp2) / this.timelineContentWidth);
-        float width = dp + (((dp2 - max) * this.timelineScrollX) / (this.timelineContentWidth - rectF.width()));
-        this.paint.setColor(-1720145921);
-        canvas.drawRoundRect(new RectF(width, rectF.bottom - dp(5.0f), max + width, rectF.bottom - dp(2.0f)), dp(2.0f), dp(2.0f), this.paint);
     }
 
     private void rebuildHourlyCache() {
@@ -685,7 +660,7 @@ final class DashboardView extends View {
             Models.AppTotal appTotal = dayRecord.totals.get(i);
             this.paint.setColor(appTotal.app.color);
             canvas.drawCircle(dp(3.0f) + f4, f2 - dp(3.0f), dp(3.0f), this.paint);
-            String ellipsize = ellipsize(appTotal.app.label, 7);
+            String ellipsize = ellipsizeToWidth(appTotal.app.label, Math.min(dp(66),f3-f4-dp(10)),9);
             drawText(canvas, ellipsize, f4 + dp(10.0f), f2, 9.0f, MUTED, false, Paint.Align.LEFT);
             f4 += Math.min(dp(88.0f), textWidth(ellipsize, 9.0f) + dp(22.0f));
             if (f4 > f3 - dp(48.0f)) {
@@ -970,90 +945,31 @@ final class DashboardView extends View {
     }
 
     @Override // android.view.View
-    public boolean onTouchEvent(MotionEvent motionEvent) {
-        boolean z = false;
-        switch (motionEvent.getActionMasked()) {
-            case 0:
-                this.downX = motionEvent.getX();
-                this.downY = motionEvent.getY();
-                this.lastTouchX = this.downX;
-                this.moved = false;
-                if (this.page == 0 && this.timelineRect.contains(this.downX, this.downY)) {
-                    z = true;
-                }
-                this.timelineGesture = z;
-                if (this.timelineGesture) {
-                    if (!this.timelineScroller.isFinished()) {
-                        this.timelineScroller.abortAnimation();
-                    }
-                    recycleVelocityTracker();
-                    this.velocityTracker = VelocityTracker.obtain();
-                    this.velocityTracker.addMovement(motionEvent);
-                }
-                return true;
-            case 1:
-                if (this.timelineGesture && this.velocityTracker != null) {
-                    this.velocityTracker.addMovement(motionEvent);
-                    this.velocityTracker.computeCurrentVelocity(1000, this.maximumFlingVelocity);
-                    float xVelocity = this.velocityTracker.getXVelocity();
-                    if (this.moved && Math.abs(xVelocity) >= this.minimumFlingVelocity) {
-                        this.timelineScroller.fling(Math.round(this.timelineScrollX), 0, Math.round((-xVelocity) * 1.35f), 0, 0, Math.max(0, Math.round(this.timelineContentWidth - this.timelineRect.width())), 0, 0);
-                        postInvalidateOnAnimation();
-                    }
-                }
-                if (!this.moved) {
-                    handleTap(motionEvent.getX(), motionEvent.getY());
-                }
-                recycleVelocityTracker();
-                this.timelineGesture = false;
-                return true;
-            case 2:
-                if (this.timelineGesture) {
-                    if (this.velocityTracker != null) {
-                        this.velocityTracker.addMovement(motionEvent);
-                    }
-                    if (Math.abs(motionEvent.getX() - this.downX) > this.touchSlop) {
-                        this.moved = true;
-                    }
-                    if (this.moved) {
-                        this.timelineScrollX -= (motionEvent.getX() - this.lastTouchX) * 1.25f;
-                        clampTimelineScroll();
-                        postInvalidateOnAnimation();
-                    }
-                    this.lastTouchX = motionEvent.getX();
-                } else if (distance(this.downX, this.downY, motionEvent.getX(), motionEvent.getY()) > dp(10.0f)) {
-                    this.moved = true;
-                }
-                return true;
-            case 3:
-                this.moved = false;
-                this.timelineGesture = false;
-                recycleVelocityTracker();
-                return true;
-            default:
-                return super.onTouchEvent(motionEvent);
+    public boolean onTouchEvent(MotionEvent e) {
+        switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                downX=e.getX();downY=e.getY();moved=false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_UP:
+                if(distance(downX,downY,e.getX(),e.getY())>touchSlop)moved=true;
+                if(!moved && e.getActionMasked()==MotionEvent.ACTION_UP)handleTap(downX,downY);
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                moved=true;
+                break;
         }
-    }
-
-    @Override // android.view.View
-    public void computeScroll() {
-        super.computeScroll();
-        if (this.timelineScroller.computeScrollOffset()) {
-            this.timelineScrollX = this.timelineScroller.getCurrX();
-            clampTimelineScroll();
-            postInvalidateOnAnimation();
-        }
-    }
-
-    private void recycleVelocityTracker() {
-        if (this.velocityTracker != null) {
-            this.velocityTracker.recycle();
-            this.velocityTracker = null;
-        }
+        return true;
     }
 
     private void handleTap(float f, float f2) {
         int i;
+        if(page==0 && axisSwitch.contains(f,f2)){
+            compactAcross=!compactAcross;
+            getContext().getSharedPreferences("settings",0).edit().putBoolean("hoursAcross",compactAcross).apply();
+            invalidate();
+            return;
+        }
         if(this.fifthNavRect.contains(f,f2)){this.actions.openWebPage("report");return;}
         if(this.thirdNavRect.contains(f,f2)){this.actions.openWebPage("sleep");return;}
         if(this.diaryNavRect.contains(f,f2)){this.actions.openWebPage("diary");return;}
@@ -1081,7 +997,6 @@ final class DashboardView extends View {
             if (this.dateRects[i2].contains(f, f2) && i2 < this.days.size()) {
                 this.selectedDay = i2;
                 this.appListPage = 0;
-                this.needsTimelinePosition = true;
                 invalidate();
                 return;
             }
@@ -1091,7 +1006,6 @@ final class DashboardView extends View {
                 if (this.weekBarRects[i3].contains(f, f2) && i3 < this.days.size()) {
                     this.selectedDay = i3;
                     this.appListPage = 0;
-                    this.needsTimelinePosition = true;
                     invalidate();
                     return;
                 }
@@ -1119,9 +1033,11 @@ final class DashboardView extends View {
         }
         if (this.page == 0 && this.timelineRect.contains(f, f2) && this.selectedDay < this.days.size()) {
             Models.DayRecord dayRecord = this.days.get(this.selectedDay);
-            int max = Math.max(0, Math.min(23, (int) Math.floor(((f - this.timelineRect.left) + this.timelineScrollX) / dp(64.0f))));
-            long hourStart = dayRecord.dayStart + (max * HOUR_MS);
-            // 막대에는 10분 이상 앱만 그리지만, 상세에는 그 시간의 사용을 모두 묶어서 보여 준다.
+            if(grid==null)return;
+            int hour=grid.hourAt(f-timelineRect.left,f2-timelineRect.top);
+            if(hour<0)return;
+            long hourStart = dayRecord.dayStart + hour * HOUR_MS;
+            // 막대에는 10분마다 최다 앱만 그리지만, 상세에는 그 시간의 사용을 모두 묶어서 보여 준다.
             List<Models.Session> inHour = new ArrayList<>();
             for (Models.Session session : dayRecord.sessions) {
                 if (session.start < hourStart + HOUR_MS && session.end > hourStart) {
@@ -1132,14 +1048,10 @@ final class DashboardView extends View {
         }
     }
 
-    private void clampTimelineScroll() {
-        this.timelineScrollX = clamp(this.timelineScrollX, 0.0f, Math.max(0.0f, this.timelineContentWidth - this.timelineRect.width()));
-    }
-
     void setPage(int value){this.page=value==1?1:0;invalidate();}
     private long pendingDayStart=-1;
     // 데이터가 아직 없으면 다음 setData에서 이 날짜를 고른다.
-    void selectDayStart(long dayStart){pendingDayStart=dayStart;for(int n=0;n<days.size();n++)if(days.get(n).dayStart==dayStart){selectedDay=n;appListPage=0;needsTimelinePosition=true;invalidate();return;}}
+    void selectDayStart(long dayStart){pendingDayStart=dayStart;for(int n=0;n<days.size();n++)if(days.get(n).dayStart==dayStart){selectedDay=n;appListPage=0;invalidate();return;}}
     boolean backToTimeline(){if(page!=0){page=0;invalidate();return true;}return false;}
     private List<long[]> sleepSpans=new ArrayList<>();
     void setSleepRecords(org.json.JSONArray records){sleepRecords=records;List<long[]> spans=new ArrayList<>();for(int n=0;n<records.length();n++){org.json.JSONObject r=records.optJSONObject(n);if(r!=null&&"confirmed".equals(r.optString("state"))&&r.optLong("end")>r.optLong("start"))spans.add(new long[]{r.optLong("start"),r.optLong("end"),"nap".equals(r.optString("kind"))?1:0});}sleepSpans=spans;invalidate();}
@@ -1248,10 +1160,6 @@ final class DashboardView extends View {
         float f5 = f3 - f;
         float f6 = f4 - f2;
         return (float) Math.sqrt((f5 * f5) + (f6 * f6));
-    }
-
-    private static float clamp(float f, float f2, float f3) {
-        return Math.max(f2, Math.min(f3, f));
     }
 
     private float dp(float f) {

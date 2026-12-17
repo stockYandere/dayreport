@@ -39,7 +39,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   if(!UsageReader.allowed(this))return;
   final int token=++generation;dashboard.setLoading(true);
   executor.execute(new Runnable(){public void run(){try{
-   final List<Models.DayRecord> days=repository.loadSevenDays();final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.autoConfirm(System.currentTimeMillis());final JSONArray records=store.all();
+   final List<Models.DayRecord> days=repository.loadSevenDays();final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
    runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;nativeDays=days;unusedGaps=gaps;dashboard.setUnusedGaps(gaps);dashboard.setData(days);dashboard.setSleepRecords(records);}});
   }catch(final Exception e){runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;dashboard.setError("기록을 읽지 못했어. 사용정보 접근을 확인한 뒤 새로고침해 줘.");}});}}});
  }

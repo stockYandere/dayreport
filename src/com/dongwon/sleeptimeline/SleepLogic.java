@@ -55,7 +55,22 @@ public final class SleepLogic {
  // awakeNow: 지금 이 앱을 보고 있으면 지금 이 순간은 짧아도 깨어 있는 시점(기상)으로 넣어 진행 중인 미사용 구간을 닫는다.
  // work: 근무 시간. 근무 중은 깨어 있는 것으로 보고 후보를 근무 경계에서 끊는다(남은 부분이 4시간 이상일 때만 후보).
  public static List<Gap> awakeGaps(List<Event> events,long from,long now,boolean awakeNow,Set<String> ignore){return awakeGaps(events,from,now,awakeNow,ignore,Collections.<Gap>emptyList());}
- public static List<Gap> awakeGaps(List<Event> events,long from,long now,boolean awakeNow,Set<String> ignore,List<Gap> work){List<Gap> awake=withoutBriefWakes(awakeSpans(events,from,now,ignore));awake.addAll(work);if(awakeNow)awake.add(new Gap(now,now+1));List<Gap> out=new ArrayList<Gap>();for(Gap g:unusedGaps(awake,0,Long.MAX_VALUE,MIN_CANDIDATE))if(g.end<=now)out.add(g);return out;}
+ public static List<Gap> awakeGaps(List<Event> events,long from,long now,boolean awakeNow,Set<String> ignore,List<Gap> work){
+  List<Gap> awake=withoutBriefWakes(awakeSpans(events,from,now,ignore));
+  if(awakeNow)awake.add(new Gap(now,now+1));
+  // 근무표만으로 관측 기간 앞뒤에 가짜 수면이 생기지 않게 한다.
+  long first=now,last=from;
+  for(Gap g:awake){first=Math.min(first,g.start);last=Math.max(last,g.end);}
+  for(Gap w:work)if(w.start<last&&w.end>first)awake.add(w);
+  List<Gap> out=new ArrayList<>();
+  for(Gap g:unusedGaps(awake,0,Long.MAX_VALUE,MIN_CANDIDATE)){
+   if(g.end>now||g.start<first||g.end>last)continue;
+   boolean shutdown=false;
+   for(Event e:events)if(e.type==26&&e.time>=g.start&&e.time<g.end){shutdown=true;break;}
+   if(!shutdown)out.add(g);
+  }
+  return out;
+ }
  // 근무 시간: 요일별(월=0 … 일=6) {켜짐 1/0, 시작 분, 끝 분}. 끝이 시작보다 이르면 다음 날 그 시각까지.
  // from–to와 겹치는 근무 구간을 현지 시각(서머타임 포함)으로 만든다.
  public static List<Gap> workSpans(int[][] week,long from,long to){
@@ -66,12 +81,33 @@ public final class SleepLogic {
    day.add(Calendar.DATE,1);}
   return out;
  }
- // 자동 확정: 최근 30일 확정 수면 중 시작 시각이 ±1시간, 길이가 ±1시간 안인 기록이 2개 이상이면 평소와 비슷한 잠으로 본다.
- public static final long AUTO_LOOKBACK=30L*86400000,AUTO_TIME_TOL=60L*60000,AUTO_LENGTH_TOL=60L*60000;public static final int AUTO_MIN_MATCHES=2;
- public static boolean matchesUsual(long start,long end,List<Gap> past){int n=0;for(Gap p:past){if(p.end>start-AUTO_LOOKBACK&&p.start!=start&&clockDistance(start,p.start)<=AUTO_TIME_TOL&&Math.abs((end-start)-(p.end-p.start))<=AUTO_LENGTH_TOL)n++;}return n>=AUTO_MIN_MATCHES;}
- // 하루 시각끼리의 거리(자정을 넘어 감싼다). 23:30과 00:20은 50분.
- public static long clockDistance(long a,long b){long d=Math.abs(minuteOfDay(a)-minuteOfDay(b));return Math.min(d,1440-d)*60000L;}
- static long minuteOfDay(long t){Calendar c=Calendar.getInstance();c.setTimeInMillis(t);return c.get(Calendar.HOUR_OF_DAY)*60+c.get(Calendar.MINUTE);}
+ // 자정을 넘는 수면도 기상한 날에 한 번만 집계한다.
+ static long wakeDay(long end){
+  Calendar c=Calendar.getInstance();
+  c.setTimeInMillis(end);
+  c.set(Calendar.HOUR_OF_DAY,0);
+  c.set(Calendar.MINUTE,0);
+  c.set(Calendar.SECOND,0);
+  c.set(Calendar.MILLISECOND,0);
+  return c.getTimeInMillis();
+ }
+ static long nextDay(long day){
+  Calendar c=Calendar.getInstance();
+  c.setTimeInMillis(day);
+  c.add(Calendar.DATE,1);
+  return c.getTimeInMillis();
+ }
+ static Map<Long,Gap> longestPerDay(List<Gap> gaps,long now){
+  Map<Long,Gap> best=new TreeMap<>();
+  for(Gap g:gaps){
+   if(!valid(g.start,g.end,now)||g.end>now||g.end-g.start<MIN_CANDIDATE)continue;
+   long day=wakeDay(g.end);
+   Gap prev=best.get(day);
+   if(prev==null||g.end-g.start>prev.end-prev.start||
+      (g.end-g.start==prev.end-prev.start&&g.end<prev.end))best.put(day,g);
+  }
+  return best;
+ }
  public static boolean valid(long start,long end,long now){return start>0&&end>start&&end-start<=24L*3600000&&end<=now+60000;}
  public static class Session {public long start,end; public String pkg;public Session(long s,long e,String p){start=s;end=e;pkg=p;} }
  public static List<Session> sessions(List<Event> events,long start,long end){
