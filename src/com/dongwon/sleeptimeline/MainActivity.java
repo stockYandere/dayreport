@@ -50,7 +50,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   Calendar c=Calendar.getInstance();c.setTimeInMillis(day);c.add(Calendar.DATE,1);long next=c.getTimeInMillis();
   List<SleepLogic.Gap> gaps=new ArrayList<SleepLogic.Gap>();for(SleepLogic.Gap g:unusedGaps)if(g.end>day&&g.start<next)gaps.add(g);
   Collections.sort(gaps,new Comparator<SleepLogic.Gap>(){public int compare(SleepLogic.Gap a,SleepLogic.Gap b){return Long.compare(b.end,a.end);}});
-  JSONArray items=new JSONArray();try{for(SleepLogic.Gap gap:gaps)if(!store.isDismissed(gap.start,gap.end))items.put(new JSONObject().put("start",gap.start).put("end",gap.end));}catch(Exception ignored){}
+  JSONArray items=new JSONArray();try{for(SleepLogic.Gap gap:gaps)if(!store.isDismissed(gap.start,gap.end))items.put(new JSONObject().put("start",gap.start).put("end",gap.end).put("checks",Store.checks(gap)));}catch(Exception ignored){}
   web.setVisibility(View.VISIBLE);web.evaluateJavascript("openNativeCandidates("+day+","+items.toString()+")",null);
  }
  void showDashboard(final int page){showDashboard(page,-1);}
@@ -61,7 +61,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   List<Models.UseBlock> blocks=Models.blocks(sessions,hour,hour+3600000,Models.BLOCK_GAP);
   StringBuilder note=new StringBuilder();
   // 확정한 수면(이 시간 안 부분)을 맨 위에.
-  for(long[] z:sleeps){if(note.length()>0)note.append('\n');note.append(z[2]==1?"낮잠 ":"수면 ").append(range(f,z[0],z[1])).append(" · ").append(duration(z[1]-z[0]));}
+  for(long[] z:sleeps){if(note.length()>0)note.append('\n');note.append(z[2]==1?"낮잠 ":"수면 ").append(range(f,z[0],z[1])).append(" · ").append(duration(z[1]-z[0]-z[3]));if(z[3]>0)note.append(" · 중간 사용 ").append(duration(z[3]));}
   if(!blocks.isEmpty()){if(note.length()>0)note.append('\n');note.append("총 ").append(duration(Models.union(sessions,hour,hour+3600000))).append(" · ").append(blocks.size()).append("번 사용 · 10분 안에 이어 쓴 앱은 한 줄로 묶어");}
   blockDialog(f.format(new Date(hour))+"–"+f.format(new Date(hour+3600000))+" 사용",blocks,note.length()==0?null:note.toString(),sleeps.isEmpty()?"이 시간에는 사용 기록이 없어.":null);
  }

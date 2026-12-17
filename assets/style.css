@@ -50,3 +50,14 @@ button.olive{background:var(--olive);border-color:var(--olive);color:#fff;font-w
 @media(max-height:470px){.has-recorder .summary{display:none}}
 .work-list{display:flex;flex-direction:column;gap:5px;overflow-y:auto;max-height:calc(100dvh - 290px);min-height:80px}.work-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto minmax(0,1fr) 26px;align-items:center;gap:5px}.work-row input[type=time]{min-height:36px;padding:4px 5px;font-size:13px}.work-row input[type=time]::-webkit-calendar-picker-indicator{margin-left:2px;padding:0;width:14px}@media(max-width:360px){.work-row{grid-template-columns:34px minmax(0,1fr) auto minmax(0,1fr) 24px;gap:3px}.work-row input[type=time]{font-size:12px;padding:3px}.work-row input[type=time]::-webkit-calendar-picker-indicator{display:none}}.work-row input:disabled{opacity:.4}.work-day{flex-direction:row;align-items:center;gap:5px;font-size:14px;color:var(--text)}.work-day input{width:18px;min-height:18px;height:18px;margin:0;accent-color:var(--sleep)}.work-next{font-size:10px;line-height:1.15;text-align:center;word-break:keep-all}
 .auto-tag{font-size:10px;color:var(--sleep);border:1px solid #4b426d;border-radius:4px;padding:0 4px;margin-left:2px}
+
+.phone-mark{position:absolute;top:0;bottom:0;min-width:2px;background:#ffcd75;border-radius:1px}
+button.check-summary,.sleep-row button.check-summary,.selection button.check-summary{display:block;text-align:left;height:17px;min-height:0;line-height:17px;font-size:10.5px;font-weight:500;padding:0;border:0;background:none;color:#ffcd75;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recordline .grow{min-width:0;overflow:hidden}
+#editChecks:empty{display:none}
+.phone-details{background:var(--panel);padding:10px;border-radius:10px;font-size:13px}
+.phone-details>b{color:#ffcd75}
+.phone-line{display:flex;align-items:center;gap:8px;margin-top:6px}
+.phone-line span{flex:1;min-width:0;overflow-wrap:anywhere}
+.phone-line b,.phone-line time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.phone-parts{border-top:1px solid var(--line);margin-top:8px;max-height:28vh;overflow-y:auto}

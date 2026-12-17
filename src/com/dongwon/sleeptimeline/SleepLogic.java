@@ -4,7 +4,16 @@ public final class SleepLogic {
  // 수면 후보 최소 길이: 휴대폰을 4시간 이상 쓰지 않은 구간. 낮·밤 구분 없음.
  public static final long MIN_CANDIDATE=4L*3600000;
  public static class Event { public long time; public int type; public String pkg; public Event(long t,int e,String p){time=t;type=e;pkg=p==null?"":p;} }
- public static class Gap {public long start,end; public Gap(long s,long e){start=s;end=e;} }
+ public static class Gap {
+  public long start,end;
+  final List<Session> checks=new ArrayList<>();
+  public Gap(long s,long e){start=s;end=e;}
+  long sleepMs(){
+   long ms=end-start;
+   for(Session check:checks)ms-=check.end-check.start;
+   return ms;
+  }
+ }
  // Both ends must be observed. An empty history never becomes a sleep record.
  public static List<Gap> candidates(List<Event> events,long min,long now){
   List<Gap> out=new ArrayList<Gap>(); long off=-1;
@@ -24,18 +33,20 @@ public final class SleepLogic {
   for(Gap p:sorted){if(last<0){last=p.end;continue;}if(p.start>last){long span=p.start-last;if(span>=minimum&&span<=24L*3600000&&p.start>dayStart&&last<dayEnd)out.add(new Gap(last,p.start));}last=Math.max(last,p.end);}
   Collections.sort(out,new Comparator<Gap>(){public int compare(Gap a,Gap b){return Long.compare(b.end,a.end);}});return out;
  }
- // 깨어 있었다는 증거: 앱 화면 사용(이 앱 포함)과 잠금 해제(18).
- // ignore: 시스템 UI(알림으로 켜진 잠금 화면), 홈 화면처럼 사용으로 보지 않는 패키지.
- public static List<Gap> awakeSpans(List<Event> events,long from,long to,Set<String> ignore){
-  List<Event> use=new ArrayList<Event>();List<Gap> out=new ArrayList<Gap>();
-  for(Event e:events){if(e.type==18&&e.time>=from&&e.time<=to)out.add(new Gap(e.time,e.time+1));if((e.type==1||e.type==2)&&ignore.contains(e.pkg))continue;use.add(e);}
-  for(Session s:sessions(use,from,to))if(s.end>s.start)out.add(new Gap(s.start,s.end));
-  return out;
+ static final long WAKE_JOIN=10L*60000,SHORT_WAKE=5L*60000;
+ static final long DAY_CHECK=15L*60000,RETURN_TO_SLEEP=60L*60000;
+ static boolean daytime(long start,long end){
+  Calendar t=Calendar.getInstance();
+  t.setTimeInMillis(start);
+  if(t.get(Calendar.HOUR_OF_DAY)<10||t.get(Calendar.HOUR_OF_DAY)>=20)return false;
+  t.set(Calendar.HOUR_OF_DAY,20);
+  t.set(Calendar.MINUTE,0);
+  t.set(Calendar.SECOND,0);
+  t.set(Calendar.MILLISECOND,0);
+  return end<=t.getTimeInMillis();
  }
- public static final long WAKE_JOIN=10L*60000,SHORT_WAKE=5L*60000;
- // 사용을 10분 간격 안에서 한 덩어리로 묶고, 실제 사용이 5분 이하인 덩어리는 위치와 상관없이 모두 없앤다.
- // 잠깐 화면을 켜거나 자다 깨서 확인한 것은 깨어 있던 것으로 보지 않는다.
- public static List<Gap> withoutBriefWakes(List<Gap> spans){
+ // 앱을 오간 경우 실제 사용한 구간의 합만 센다. 대기 시간은 포함하지 않는다.
+ private static List<long[]> clusters(List<Gap> spans){
   List<Gap> sorted=new ArrayList<Gap>(spans);Collections.sort(sorted,new Comparator<Gap>(){public int compare(Gap a,Gap b){return Long.compare(a.start,b.start);}});
   List<long[]> clusters=new ArrayList<long[]>();// start, end, active
   long s=-1,e=-1,active=0,runS=-1,runE=-1;
@@ -46,18 +57,56 @@ public final class SleepLogic {
    e=Math.max(e,g.end);
   }
   if(s>=0){active+=runE-runS;clusters.add(new long[]{s,e,active});}
-  List<Gap> out=new ArrayList<Gap>();
-  for(int i=0;i<clusters.size();i++){long[] c=clusters.get(i);
-   if(c[2]>SHORT_WAKE)out.add(new Gap(c[0],c[1]));}
-  return out;
+  return clusters;
+ }
+ private static List<Gap> awakePeriods(List<Session> usage,long now,
+                                      boolean awakeNow,List<Gap> work,List<Gap> interruptions){
+  List<Gap> spans=new ArrayList<>();
+  for(Session u:usage)if(u.start<u.end)spans.add(new Gap(u.start,u.end));
+  List<long[]> blocks=clusters(spans);
+  List<Gap> awake=new ArrayList<>();
+  for(int i=0;i<blocks.size();i++){
+   long[] b=blocks.get(i);
+   long start=b[0],end=b[1],active=b[2];
+   if(!daytime(start,end)){
+    if(active>SHORT_WAKE)awake.add(new Gap(start,end));
+    continue;
+   }
+   long next=i+1<blocks.size()?blocks.get(i+1)[0]:now;
+   boolean duringWork=false;
+   for(Gap w:work){
+    if(overlaps(start,end,w.start,w.end))duringWork=true;
+    if(w.start>=end)next=Math.min(next,w.start);
+   }
+   // 당일 첫 관측을 건너뛰어 수면 시작점이 사라지지 않게 한다.
+   if(!duringWork && active<=DAY_CHECK && next-end>=RETURN_TO_SLEEP &&
+      (!awake.isEmpty()||hasEarlierShift(work,start))){
+    interruptions.add(new Gap(start,end));
+   }else{
+    awake.add(new Gap(start,end));
+   }
+  }
+  if(awakeNow)awake.add(new Gap(now,now+1));
+  return awake;
+ }
+ private static boolean hasEarlierShift(List<Gap> shifts,long t){
+  for(Gap w:shifts)if(w.end<=t)return true;
+  return false;
  }
  // 4시간 이상 휴대폰을 쓰지 않은 구간. 낮·밤, 날짜 경계와 상관없이 양쪽 끝이 관측된 것만.
  // awakeNow: 지금 이 앱을 보고 있으면 지금 이 순간은 짧아도 깨어 있는 시점(기상)으로 넣어 진행 중인 미사용 구간을 닫는다.
  // work: 근무 시간. 근무 중은 깨어 있는 것으로 보고 후보를 근무 경계에서 끊는다(남은 부분이 4시간 이상일 때만 후보).
  public static List<Gap> awakeGaps(List<Event> events,long from,long now,boolean awakeNow,Set<String> ignore){return awakeGaps(events,from,now,awakeNow,ignore,Collections.<Gap>emptyList());}
  public static List<Gap> awakeGaps(List<Event> events,long from,long now,boolean awakeNow,Set<String> ignore,List<Gap> work){
-  List<Gap> awake=withoutBriefWakes(awakeSpans(events,from,now,ignore));
-  if(awakeNow)awake.add(new Gap(now,now+1));
+  List<Event> filtered=new ArrayList<>();
+  for(Event e:events){
+   if((e.type==1||e.type==2)&&ignore.contains(e.pkg)){
+    if(e.type==1)filtered.add(new Event(e.time,16,""));
+   }else filtered.add(e);
+  }
+  List<Session> usage=sessions(filtered,from,now);
+  List<Gap> interruptions=new ArrayList<>();
+  List<Gap> awake=awakePeriods(usage,now,awakeNow,work,interruptions);
   // 근무표만으로 관측 기간 앞뒤에 가짜 수면이 생기지 않게 한다.
   long first=now,last=from;
   for(Gap g:awake){first=Math.min(first,g.start);last=Math.max(last,g.end);}
@@ -67,7 +116,16 @@ public final class SleepLogic {
    if(g.end>now||g.start<first||g.end>last)continue;
    boolean shutdown=false;
    for(Event e:events)if(e.type==26&&e.time>=g.start&&e.time<g.end){shutdown=true;break;}
-   if(!shutdown)out.add(g);
+   if(shutdown)continue;
+   for(Gap block:interruptions){
+    if(block.start<g.start||block.end>g.end)continue;
+    for(Session u:usage){
+     if(u.start>=block.end)break;
+     if(u.start>=block.start&&u.end<=block.end&&u.end>u.start)
+      g.checks.add(new Session(u.start,u.end,u.pkg));
+    }
+   }
+   if(g.sleepMs()>=MIN_CANDIDATE)out.add(g);
   }
   return out;
  }
@@ -100,11 +158,11 @@ public final class SleepLogic {
  static Map<Long,Gap> longestPerDay(List<Gap> gaps,long now){
   Map<Long,Gap> best=new TreeMap<>();
   for(Gap g:gaps){
-   if(!valid(g.start,g.end,now)||g.end>now||g.end-g.start<MIN_CANDIDATE)continue;
+   if(!valid(g.start,g.end,now)||g.end>now||g.sleepMs()<MIN_CANDIDATE)continue;
    long day=wakeDay(g.end);
    Gap prev=best.get(day);
-   if(prev==null||g.end-g.start>prev.end-prev.start||
-      (g.end-g.start==prev.end-prev.start&&g.end<prev.end))best.put(day,g);
+   if(prev==null||g.sleepMs()>prev.sleepMs()||
+      (g.sleepMs()==prev.sleepMs()&&g.end<prev.end))best.put(day,g);
   }
   return best;
  }

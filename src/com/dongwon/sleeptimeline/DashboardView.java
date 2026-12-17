@@ -408,6 +408,18 @@ final class DashboardView extends View {
                     drawSpan(canvas,bar,across,start,span,slots[i].app.color,slots[i].app.label,false);
                 }
             }
+            // 짧은 앱 사용도 10분 단위 앱 표시 위에 얇은 금색 눈금으로 남긴다.
+            paint.setColor(0xffffcd75);
+            for(long[] u:sleepIn(phoneChecks,start,start+HOUR_MS)){
+                float a=(float)(u[0]-start)/HOUR_MS,b=(float)(u[1]-start)/HOUR_MS;
+                if(across){
+                    float y1=bar.top+a*bar.height();
+                    canvas.drawRect(bar.left,y1,bar.left+dp(3),Math.max(y1+dp(1),bar.top+b*bar.height()),paint);
+                }else{
+                    float x1=bar.left+a*bar.width();
+                    canvas.drawRect(x1,bar.top,Math.max(x1+dp(1),bar.left+b*bar.width()),bar.top+dp(3),paint);
+                }
+            }
             canvas.restore();
             if(now){
                 paint.setStyle(Paint.Style.STROKE);
@@ -1044,7 +1056,13 @@ final class DashboardView extends View {
                     inHour.add(session);
                 }
             }
-            this.actions.showAppsAt(hourStart, inHour, sleepIn(sleepSpans, hourStart, hourStart + HOUR_MS));
+            List<long[]> summary=new ArrayList<>();
+            for(long[] span:sleepIn(sleepSpans,hourStart,hourStart+HOUR_MS)){
+                long used=0;
+                for(long[] u:sleepIn(phoneChecks,span[0],span[1]))used+=u[1]-u[0];
+                summary.add(new long[]{span[0],span[1],span[2],used});
+            }
+            this.actions.showAppsAt(hourStart,inHour,summary);
         }
     }
 
@@ -1054,7 +1072,24 @@ final class DashboardView extends View {
     void selectDayStart(long dayStart){pendingDayStart=dayStart;for(int n=0;n<days.size();n++)if(days.get(n).dayStart==dayStart){selectedDay=n;appListPage=0;invalidate();return;}}
     boolean backToTimeline(){if(page!=0){page=0;invalidate();return true;}return false;}
     private List<long[]> sleepSpans=new ArrayList<>();
-    void setSleepRecords(org.json.JSONArray records){sleepRecords=records;List<long[]> spans=new ArrayList<>();for(int n=0;n<records.length();n++){org.json.JSONObject r=records.optJSONObject(n);if(r!=null&&"confirmed".equals(r.optString("state"))&&r.optLong("end")>r.optLong("start"))spans.add(new long[]{r.optLong("start"),r.optLong("end"),"nap".equals(r.optString("kind"))?1:0});}sleepSpans=spans;invalidate();}
+    private final List<long[]> phoneChecks=new ArrayList<>();
+    void setSleepRecords(org.json.JSONArray records){
+        sleepRecords=records;
+        sleepSpans=new ArrayList<>();
+        phoneChecks.clear();
+        for(int n=0;n<records.length();n++){
+            org.json.JSONObject r=records.optJSONObject(n);
+            if(r==null || !"confirmed".equals(r.optString("state")) || r.optLong("end")<=r.optLong("start"))continue;
+            sleepSpans.add(new long[]{r.optLong("start"),r.optLong("end"),"nap".equals(r.optString("kind"))?1:0});
+            org.json.JSONArray checks=r.optJSONArray("checks");
+            if(checks==null)continue;
+            for(int k=0;k<checks.length();k++){
+                org.json.JSONObject u=checks.optJSONObject(k);
+                if(u!=null)phoneChecks.add(new long[]{u.optLong("start"),u.optLong("end"),0});
+            }
+        }
+        invalidate();
+    }
     private boolean hasSleepRecord(long start,long end){for(int n=0;n<sleepRecords.length();n++){org.json.JSONObject r=sleepRecords.optJSONObject(n);if(r!=null&&"confirmed".equals(r.optString("state"))&&r.optLong("start")<end&&r.optLong("end")>start)return true;}return false;}
     private List<SleepLogic.Gap> unusedGaps=new ArrayList<>();
     void setUnusedGaps(List<SleepLogic.Gap> gaps){unusedGaps=gaps;invalidate();}
@@ -1073,7 +1108,7 @@ final class DashboardView extends View {
 
     private String buildUnusedNote(Models.DayRecord dayRecord) {
         List<SleepLogic.Gap> gaps=gapsFor(dayRecord);
-        if(!gaps.isEmpty()){SleepLogic.Gap g=gaps.get(0);return "미사용  "+timeFormat.format(new Date(g.start))+" → "+timeFormat.format(new Date(g.end))+"  ·  "+formatDuration(g.end-g.start)+(gaps.size()>1?"  외 "+(gaps.size()-1)+"개":"");}
+        if(!gaps.isEmpty()){SleepLogic.Gap g=gaps.get(0);return (g.checks.isEmpty()?"미사용  ":"수면 추정  ")+timeFormat.format(new Date(g.start))+" → "+timeFormat.format(new Date(g.end))+"  ·  "+formatDuration(g.sleepMs())+(gaps.size()>1?"  외 "+(gaps.size()-1)+"개":"");}
         if (this.selectedDay > 0 && this.selectedDay < this.days.size()) {
             Models.DayRecord dayRecord2 = this.days.get(this.selectedDay - 1);
             if (dayRecord2.lastUse > 0 && dayRecord.firstUse > dayRecord2.lastUse) {

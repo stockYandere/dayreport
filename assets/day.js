@@ -2,7 +2,7 @@
 /* 하루 리포트(수면·앱 사용·한 일). 할 일 추가·O/X는 바탕화면 위젯에서 한다. app.js의 call/$/esc/modal/toast/pager를 사용한다. */
 let reportDay=Logic.day(Date.now()),reportCache={},taskData={open:[],finished:[],today:0},reportPage=0,taskEdit=null;
 const Day={
- sleepFor(records,day){const end=Logic.shift(day,1),rows=records.filter(r=>r.state==='confirmed'&&r.end>=day&&r.end<end).sort((a,b)=>a.start-b.start);let main=null,total=0;for(const r of rows){total+=r.end-r.start;if(r.kind!=='nap'&&(!main||r.end-r.start>main.end-main.start))main=r}return {rows,main,total,naps:rows.filter(r=>r.kind==='nap').length,pending:records.filter(r=>r.state==='candidate'&&r.end>=day&&r.end<end).length}},
+ sleepFor(records,day){const end=Logic.shift(day,1),rows=records.filter(r=>r.state==='confirmed'&&r.end>=day&&r.end<end).sort((a,b)=>a.start-b.start);let main=null,total=0;for(const r of rows){total+=Logic.sleepMs(r);if(r.kind!=='nap'&&(!main||Logic.sleepMs(r)>Logic.sleepMs(main)))main=r}return {rows,main,total,naps:rows.filter(r=>r.kind==='nap').length,pending:records.filter(r=>r.state==='candidate'&&r.end>=day&&r.end<end).length}},
  percent(ms,day){return Math.max(0,Math.min(100,(ms-day)/(Logic.shift(day,1)-day)*100))},
  clockLabel(ms){return ms>0?Logic.time(ms):'—'}
 };
@@ -14,7 +14,7 @@ function lane(label,cls,items){return `<div class="day-lane"><span class="day-la
 function reportLimit(){return Math.max(1,Math.min(12,Math.floor((innerHeight-(innerHeight<600?455:510))/38)))}
 function renderReport(){
  const day=reportDay,r=reportData(day)||{},sleep=Day.sleepFor(data.records,day),tasks=[...(r.tasks||[])].sort((a,b)=>a.finished-b.finished),done=tasks.filter(t=>t.state==='done'),skipped=tasks.length-done.length,isToday=day===Logic.day(Date.now());
- const sleepItems=Logic.segments(data.records,day).map(s=>`<span class="day-seg sleep ${s.kind==='nap'?'nap':''} ${s.state==='candidate'?'candidate':''}" style="left:${s.left}%;width:${s.width}%"></span>`).join('');
+ const sleepItems=Logic.segments(data.records,day).map(s=>`<span class="day-seg sleep ${s.kind==='nap'?'nap':''} ${s.state==='candidate'?'candidate':''}" style="left:${s.left}%;width:${s.width}%">${checkMarks(s,day)}</span>`).join('');
  const useItems=(r.spans||[]).map(([s,e])=>`<span class="day-seg use" style="left:${Day.percent(s,day)}%;width:${Math.max(.4,Day.percent(e,day)-Day.percent(s,day))}%"></span>`).join('');
  const doneItems=done.map(t=>`<span class="day-tick" style="left:${Day.percent(t.finished,day)}%" title="${esc(Logic.time(t.finished)+' '+t.title)}"></span>`).join('');
  const usage=!r.ok?'<b>—</b><small>불러오지 못함</small>':!r.permission?'<b>권한 필요</b><small>사용정보 접근</small>':!r.available?'<b>—</b><small>최근 7일만 조회</small>':`<b>${Logic.duration(r.total||0)}</b><small>${Day.clockLabel(r.first)} – ${Day.clockLabel(r.last)}</small>`;
