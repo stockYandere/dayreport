@@ -39,12 +39,13 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   if(!UsageReader.allowed(this))return;
   final int token=++generation;dashboard.setLoading(true);
   executor.execute(new Runnable(){public void run(){try{
-   final List<Models.DayRecord> days=repository.loadSevenDays();final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
+   final List<Models.DayRecord> days=repository.loadSevenDays();ReviewStore.capture(MainActivity.this,days);final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
    for(Iterator<SleepLogic.Gap> it=gaps.iterator();it.hasNext();){
     SleepLogic.Gap g=it.next();
     if(store.isDismissed(g.start,g.end))it.remove();
    }
-   runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;nativeDays=days;unusedGaps=gaps;dashboard.setUnusedGaps(gaps);dashboard.setData(days);dashboard.setSleepRecords(records);}});
+   runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;nativeDays=days;unusedGaps=gaps;dashboard.setUnusedGaps(gaps);dashboard.setData(days);dashboard.setSleepRecords(records);
+   if(webReady)web.evaluateJavascript("window.reviewReady&&reviewReady()",null);}});
   }catch(final Exception e){runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;dashboard.setError("기록을 읽지 못했어. 사용정보 접근을 확인한 뒤 새로고침해 줘.");}});}}});
  }
  public void openWebPage(String tab){if(!webReady)return;dashboard.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);web.evaluateJavascript("openRoute("+JSONObject.quote(tab)+")",null);}
@@ -149,6 +150,13 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   @JavascriptInterface public String diary(String day){try{return diary.get(day).put("ok",true).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String saveDiary(String day,String text){try{long now=System.currentTimeMillis();diary.save(day,text,now);return new JSONObject().put("ok",true).put("updated",now).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String diaryList(){try{return new JSONObject().put("ok",true).put("entries",diary.list()).toString();}catch(Exception e){return error(e);}}
+  @JavascriptInterface public String reviewData(){
+   try{return ReviewStore.read(MainActivity.this).toString();}catch(Exception e){return error(e);}
+  }
+  @JavascriptInterface public String saveReview(String text){
+   try{ReviewStore.save(MainActivity.this,text);return new JSONObjectResult(true,"저장했어").text();}
+   catch(Exception e){return error(e);}
+  }
   @JavascriptInterface public String dayReport(long day){try{return report(day).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String tasks(long from){try{long now=System.currentTimeMillis(),today=TaskStore.dayStart(now);return new JSONObject().put("ok",true).put("open",tasks.open()).put("finished",tasks.finished(TaskStore.dayStart(from),TaskStore.nextDay(today))).put("today",tasks.doneCount(today,TaskStore.nextDay(today))).put("now",now).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String addDone(String title,long time){try{tasks.addDone(title,time,System.currentTimeMillis());TodoWidget.refreshAll(MainActivity.this);return new JSONObjectResult(true,"한 일을 기록했어").text();}catch(Exception e){return error(e);}}
@@ -165,7 +173,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   @JavascriptInterface public void minimum(int min){getSharedPreferences("settings",0).edit().putInt("minimum",(int)(SleepLogic.MIN_CANDIDATE/60000)).apply();}
   @JavascriptInterface public void timer(long time){if(time>=0&&time<=System.currentTimeMillis())getSharedPreferences("settings",0).edit().putLong("timer",time).commit();}
   @JavascriptInterface public void permission(){runOnUiThread(new Runnable(){public void run(){openUsageAccessSettings();}});}
-  @JavascriptInterface public void export(){runOnUiThread(new Runnable(){public void run(){try{exportText=store.backup().put("tasks",tasks.all()).put("diary",diary.all()).toString(2);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"dayreport-"+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(new java.util.Date())+".json");startActivityForResult(i,10);}catch(Exception e){notifyUI("백업 파일을 만들지 못했어.");}}});}
+  @JavascriptInterface public void export(){runOnUiThread(new Runnable(){public void run(){try{exportText=store.backup().put("tasks",tasks.all()).put("diary",diary.all()).put("review",ReviewStore.state(MainActivity.this)).toString();Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"dayreport-"+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US).format(new java.util.Date())+".json");startActivityForResult(i,10);}catch(Exception e){notifyUI("백업 파일을 만들지 못했어.");}}});}
   @JavascriptInterface public void restore(){runOnUiThread(new Runnable(){public void run(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,11);}});}
   @JavascriptInterface public void exit(){runOnUiThread(new Runnable(){public void run(){finish();}});}
  }
@@ -179,26 +187,26 @@ public class MainActivity extends Activity implements DashboardView.Actions {
      OutputStream stream=getContentResolver().openOutputStream(uri,"wt");
      if(stream==null)throw new IOException();
      try { stream.write(exportText.getBytes("UTF-8")); } finally { stream.close(); }
-     notifyUI("수면·할 일·일기 백업을 저장했어.");
+     notifyUI("수면·할 일·일기·활동 백업을 저장했어.");
     } else if(action==11) {
      InputStream stream=getContentResolver().openInputStream(uri);
      if(stream==null)throw new IOException();
      ByteArrayOutputStream bytes=new ByteArrayOutputStream();
      try { byte[] buf=new byte[8192]; int n;
       while((n=stream.read(buf))!=-1) {
-       if(bytes.size()+n>2*1024*1024)throw new IOException("백업 파일은 2MB까지 읽을 수 있어.");
+       if(bytes.size()+n>6*1024*1024)throw new IOException("백업 파일은 6MB까지 읽을 수 있어.");
        bytes.write(buf,0,n);
       }
      } finally {stream.close();}
      final String input=bytes.toString("UTF-8");
-     JSONObject parsed=new JSONObject(input);final int count=parsed.getJSONArray("records").length();final JSONArray taskRows=parsed.optJSONArray("tasks");final JSONArray diaryRows=parsed.optJSONArray("diary");
+     JSONObject parsed=new JSONObject(input);final int count=parsed.getJSONArray("records").length();final JSONArray taskRows=parsed.optJSONArray("tasks");final JSONArray diaryRows=parsed.optJSONArray("diary");final JSONObject reviewRows=parsed.optJSONObject("review");
      runOnUiThread(new Runnable(){public void run(){
       new AlertDialog.Builder(MainActivity.this).setTitle("백업 복원")
-       .setMessage("수면 "+count+"개"+(taskRows==null?"":", 할 일 "+taskRows.length()+"개")+(diaryRows==null?"":", 일기 "+diaryRows.length()+"일")+"를 현재 기록에 추가할게. 같은 기록과 이미 일기가 있는 날은 건너뛰고, 수면 시간이 겹치면 복원을 중단해.")
+       .setMessage("수면 "+count+"개"+(taskRows==null?"":", 할 일 "+taskRows.length()+"개")+(diaryRows==null?"":", 일기 "+diaryRows.length()+"일")+"를 현재 기록에 추가할게. 같은 기록과 이미 일기가 있는 날은 건너뛰고, 수면 시간이 겹치면 복원을 중단해."+(reviewRows!=null?"\n활동·목표·분류 설정은 기존 설정이 없을 때만 복원해. 실행 중인 타이머와 사용시간 캐시는 제외돼.":""))
        .setNegativeButton("취소",null)
        .setPositiveButton("복원",new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int which){
         new Thread(new Runnable(){public void run(){
-         try {int sleep=store.restore(input);int done=taskRows==null?0:tasks.restore(taskRows,System.currentTimeMillis());int days=diaryRows==null?0:diary.restore(diaryRows);TodoWidget.refreshAll(MainActivity.this);notifyUI("수면 "+sleep+"개"+(taskRows==null?"":", 할 일 "+done+"개")+(diaryRows==null?"":", 일기 "+days+"일")+"를 복원했어.");}
+         try {int sleep=store.restore(input);int done=taskRows==null?0:tasks.restore(taskRows,System.currentTimeMillis());int days=diaryRows==null?0:diary.restore(diaryRows);boolean restored=ReviewStore.restore(MainActivity.this,reviewRows);TodoWidget.refreshAll(MainActivity.this);notifyUI("수면 "+sleep+"개"+(taskRows==null?"":", 할 일 "+done+"개")+(diaryRows==null?"":", 일기 "+days+"일")+(restored?", 활동·목표·분류":"")+" 복원 완료");}
          catch(Exception e){notifyUI(e.getMessage());}
         }}).start();
        }}).show();

@@ -1,0 +1,51 @@
+'use strict';
+const assert=require('node:assert/strict');
+global.Logic=require('../assets/logic.js');
+const R=require('../assets/review.js');
+const {M,H}=R, d=+new Date('2026-12-20T00:00'),now=d+24*H+12*H;
+assert.equal(R.guess('com.google.android.youtube','YouTube',2),'other');
+assert.equal(R.guess('com.android.chrome','Chrome',-1),'other');
+assert.equal(R.guess('game','test',0),'game');
+assert.equal(R.guess('swinglab','Swing Lab',-1),'study');
+let a=R.count([{s:0,e:30*M,c:'game',pkg:'a'},{s:5*M,e:15*M,c:'other',pkg:'b'}],
+ [{s:10*M,e:20*M,c:'exercise'}],0,H);
+assert.equal(a.phone,30*M);
+assert.equal(a.totals.exercise,10*M);
+assert.equal(a.totals.game,15*M);
+assert.equal(a.totals.other,5*M);
+assert.equal(a.apps.get('a'),20*M);
+assert.equal(Object.values(a.totals).reduce((x,y)=>x+y),30*M);
+let work=Array(7).fill(null);
+work[6]={on:true,start:22*60,end:6*60};
+assert.equal(R.schedule(work,d+21*H,d+26*H),4*H);
+assert.equal(R.schedule(work,d+24*H,d+31*H),6*H);
+const sleep=(start,end)=>({state:'confirmed',kind:'sleep',start:d+start*H,end:d+end*H});
+let records=[sleep(-1,8),sleep(26,33),{...sleep(13,14),kind:'nap'},{...sleep(10,19),state:'candidate'}];
+let state=R.state({map:{yt:'study'},logs:[{s:d+9*H,e:d+9.5*H,c:'exercise'}],
+ goals:[{id:10,c:'study',min:20,from:d,title:'study'},{id:11,c:'check',min:1,from:d,title:'chart'}],
+ checks:['11:'+d]});
+let usage=[{day:d,apps:[['yt','YouTube',2]],runs:[[d+9*H,d+10*H,0]],until:d+24*H},
+ {day:d+24*H,apps:[['a','a',0]],runs:[[d+25*H,d+27*H,0],[d+34*H,d+35*H,0]],until:now}];
+const build=(at=now)=>R.build({usage,state,work},records,[{finished:d+25*H,state:'done'}],at);
+let t=build(),r=t.rows[1];
+assert.equal(r.s,d+8*H);assert.equal(r.e,d+26*H);assert.equal(r.work,4*H);
+assert.equal(r.sleep,10*H);assert.equal(r.phone,2*H);assert.equal(r.wakeDelay,H);
+assert.equal(r.totals.study,30*M);assert.equal(r.totals.exercise,30*M);
+assert.equal(r.rate,1);assert.equal(r.complete.length,1);
+assert.equal(t.rows[0].phone,H);assert.equal(t.rows[0].rate,0);
+assert.equal(t.rows[2].rate,null);assert.equal(t.rows[2].covered,false);
+assert.equal(build(d+25*H).current,d);
+assert.equal(build().rows[1].comparable.phone,H,'Only the corresponding first three hours are compared');
+assert.equal(build().rows[1].comparable.focus,H);
+assert.equal(R.build({state,usage:[],work},records,[],now).rows[0].rate,null,'Missing automatic minutes cannot imply failure');
+state.mode='calendar';r=build().rows[1];
+assert.equal(r.s,d);assert.equal(r.e,d+24*H);assert.equal(r.phone,H);
+assert.equal(build(d+25*H).current,d+24*H);
+state.running={s:now-10*M,c:'study'};
+assert.equal(build().rows[0].manual,10*M);
+let samples=Array.from({length:8},(_,i)=>({a:i,b:10-i,constant:10}));
+assert.equal(R.corr(samples,'a','b').r,-1);
+assert.equal(R.corr(samples,'a','constant').r,null);
+assert.equal(R.corr(samples.slice(0,6),'a','b').r,null);
+assert.equal(R.avg([{x:null},{x:100},{x:0}],'x'),50);
+console.log('PASS: usage overlap, categories, goals, wake and calendar windows, shift overlap, missing days and correlations');
