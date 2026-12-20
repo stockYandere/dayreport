@@ -86,6 +86,7 @@ final class DashboardView extends View {
 
         void refreshData();
         void openWebPage(String tab);
+        void confirmSleepErase(List<long[]> records);
         void showSleepCandidates(long day,long start,long end);
 
         void showAppsAt(long hourStart, List<Models.Session> sessions, List<long[]> sleeps);
@@ -170,6 +171,7 @@ final class DashboardView extends View {
 
     @Override // android.view.View
     protected void onDetachedFromWindow() {
+        cancelErase();
         removeCallbacks(this.clockRefresh);
         super.onDetachedFromWindow();
     }
@@ -182,6 +184,7 @@ final class DashboardView extends View {
     }
 
     void setLoading(boolean z) {
+        if(z)cancelErase();
         this.loading = z;
         this.errorMessage = null;
         invalidate();
@@ -249,6 +252,7 @@ final class DashboardView extends View {
             }
         }
         drawBottomNavigation(canvas2, height, dp2);
+        if(erasing && grid!=null)drawEraseHeader(canvas2,dp,dp3,width);
     }
 
     private float drawDateSelector(Canvas canvas, float f, float f2, float f3) {
@@ -338,13 +342,34 @@ final class DashboardView extends View {
     static final class HourGrid {
         final boolean across;
         final int columns, rows;
-        final float width, height;
+        final float width, height, density;
         HourGrid(boolean across,float width,float height,float density) {
+            this.density=density;
             this.across=across;
             columns=across?24:height<24*17*density?2:1;
             rows=24/columns;
             this.width=width/columns;
             this.height=height/rows;
+        }
+        // 막대의 실제 분 눈금에 맞춘다. 드래그 중에만 양 끝을 0분/60분에 붙인다.
+        long offsetAt(float x,float y,boolean dragging){
+            if(width<=0 || height<=0)return -1;
+            if(dragging){
+                x=Math.max(0,Math.min(x,width*columns-.01f));
+                y=Math.max(0,Math.min(y,height*rows-.01f));
+            }
+            int hour=hourAt(x,y);
+            if(hour<0 || hour>=24)return -1;
+            float dx=x-hour/rows*width,dy=y-hour%rows*height;
+            if(!dragging){
+                float gap=across?Math.min(3*density,width*.10f):Math.min(2*density,height*.09f);
+                if(across?(dx<gap || dx>width-gap):(dy<gap || dy>height-gap))return -1;
+            }
+            float offset=across?dy-5*density:dx-25*density;
+            float length=across?height-28*density:width-33*density;
+            if(length<=0 || (!dragging && (offset<0 || offset>length)))return -1;
+            long within=Math.round(HOUR_MS*offset/length);
+            return hour*HOUR_MS+Math.max(0,Math.min(dragging?HOUR_MS:HOUR_MS-1,within));
         }
         int hourAt(float x,float y) {
             if (x<0 || y<0 || x>=width*columns || y>=height*rows) return -1;
@@ -378,6 +403,7 @@ final class DashboardView extends View {
                 }
             }
         }
+        List<long[]> erasePreview=erasing?selectedSleeps(sleepSpans,pressTime,dragTime):Collections.emptyList();
         for (int hour=0;hour<24;hour++) {
             float x=x0+hour/grid.rows*w, y=y0+hour%grid.rows*h;
             boolean now=hour==current;
@@ -402,6 +428,9 @@ final class DashboardView extends View {
                 boolean nap=span[2]==1;
                 drawSpan(canvas,bar,across,start,span,nap?NAP_COLOR:SLEEP_COLOR,nap?"낮잠":"수면",true);
             }
+            // 시간대에 잘라 그리기 전에 원래 수면 기록 단위로 선택한다.
+            if(erasing)for(long[] span:sleepIn(erasePreview,start,start+HOUR_MS))
+                drawSpan(canvas,bar,across,start,span,0xfffb8b98,"지우기",true);
             Models.AppTotal[] slots=tenMinuteSlots(day,hour);
             for(int i=0;i<slots.length;i++)if(slots[i]!=null){
                 for(long[] span:slotSpans(slots[i],start,i)){
@@ -655,17 +684,20 @@ final class DashboardView extends View {
         Calendar next = Calendar.getInstance();
         next.setTimeInMillis(dayRecord.dayStart);
         next.add(Calendar.DATE, 1);
-        boolean slept = !sleepIn(sleepSpans, dayRecord.dayStart, next.getTimeInMillis()).isEmpty();
+        List<long[]> visible=sleepIn(sleepSpans,dayRecord.dayStart,next.getTimeInMillis());
+        boolean slept=!visible.isEmpty(),hasMain=false;
+        for(long[] span:visible)if(span[2]==0){hasMain=true;break;}
         if (min == 0 && !slept) {
             drawText(canvas, "기록 없음", f, f2, 10.0f, SUBTLE, false, Paint.Align.LEFT);
             return;
         }
         float f4 = f;
         if (slept) {
-            this.paint.setColor(SLEEP_COLOR);
+            String label=hasMain?"수면 · 꾹 눌러 드래그":"낮잠";
+            this.paint.setColor(hasMain?SLEEP_COLOR:NAP_COLOR);
             canvas.drawCircle(dp(3.0f) + f4, f2 - dp(3.0f), dp(3.0f), this.paint);
-            drawText(canvas, "수면", f4 + dp(10.0f), f2, 9.0f, MUTED, false, Paint.Align.LEFT);
-            f4 += textWidth("수면", 9.0f) + dp(22.0f);
+            drawText(canvas, label, f4 + dp(10.0f), f2, 9.0f, MUTED, false, Paint.Align.LEFT);
+            f4 += textWidth(label, 9.0f) + dp(22.0f);
             min = Math.min(3, min);
         }
         for (int i = 0; i < min; i++) {
@@ -956,18 +988,99 @@ final class DashboardView extends View {
         }
     }
 
-    @Override // android.view.View
-    public boolean onTouchEvent(MotionEvent e) {
+    // spans는 확정 기록만 포함한다. {시작, 끝, 낮잠 여부, 기록 ID}
+    static List<long[]> selectedSleeps(List<long[]> spans,long anchor,long cursor){
+        List<long[]> result=new ArrayList<>();
+        long left=Math.min(anchor,cursor), right=Math.max(anchor,cursor);
+        for(long[] span:spans){
+            if(span[2]!=0)continue;
+            if((span[0]<=anchor && anchor<span[1]) || (span[0]<right && left<span[1]))
+                result.add(span);
+        }
+        return result;
+    }
+
+    private long pressTime, dragTime;
+    private boolean erasing;
+    private final Runnable beginErase = () -> {
+        if (pressTime == 0 || moved || !isShown() || loading || grid == null) return;
+        erasing = true;
+        dragTime = pressTime;
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+    };
+
+    private void cancelErase(){
+        removeCallbacks(beginErase);
+        if(erasing)invalidate();
+        erasing=false;
+        pressTime=dragTime=0;
+    }
+
+    private long touchTime(float x,float y,boolean start){
+        if(page!=0 || grid==null || loading || selectedDay>=days.size())return 0;
+        long offset=grid.offsetAt(x-timelineRect.left,y-timelineRect.top,!start);
+        if(offset<0)return 0;
+        long day=days.get(selectedDay).dayStart;
+        long time=day+offset;
+        if(!start)return time;
+        for(long[] span:sleepSpans){
+            if(span[2]!=0 || time<span[0] || time>=span[1])continue;
+            // 앱으로 덮인 칸을 길게 눌러도 편집을 시작하지 않는다.
+            int hour=grid.hourAt(x-timelineRect.left,y-timelineRect.top);
+            long base=day+hour*HOUR_MS;
+            Models.AppTotal[] slots=tenMinuteSlots(days.get(selectedDay),hour);
+            for(int i=0;i<slots.length;i++)if(slots[i]!=null)
+                for(long[] app:slotSpans(slots[i],base,i))if(app[0]<=time && time<app[1])return 0;
+            return time;
+        }
+        return 0;
+    }
+
+    private void drawEraseHeader(Canvas canvas,float left,float top,float right){
+        List<long[]> selected=selectedSleeps(sleepSpans,pressTime,dragTime);
+        String title="수면 "+selected.size()+"건 전체 선택";
+        if(selected.size()==1){
+            long[] span=selected.get(0);
+            title=timeFormat.format(new Date(span[0]))+" – "+timeFormat.format(new Date(span[1]))+"  ·  수면 전체 선택";
+        }
+        drawRoundRect(canvas,new RectF(left,top,right,top+dp(38)),dp(10),0xff542e42);
+        drawText(canvas,title,(left+right)/2,top+dp(24),13,0xffffdeea,true,Paint.Align.CENTER);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(!focus){cancelErase();moved=true;}
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        float x=e.getX(),y=e.getY();
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
-                downX=e.getX();downY=e.getY();moved=false;
+                cancelErase();
+                downX=x;downY=y;moved=false;
+                pressTime=touchTime(x,y,true);
+                if(pressTime!=0)postDelayed(beginErase,ViewConfiguration.getLongPressTimeout());
                 break;
             case MotionEvent.ACTION_MOVE:
             case MotionEvent.ACTION_UP:
-                if(distance(downX,downY,e.getX(),e.getY())>touchSlop)moved=true;
-                if(!moved && e.getActionMasked()==MotionEvent.ACTION_UP)handleTap(downX,downY);
+                if(distance(downX,downY,x,y)>touchSlop)moved=true;
+                if(erasing){
+                    long next=touchTime(x,y,false);
+                    if(next!=0 && dragTime!=next){dragTime=next;invalidate();}
+                    if(e.getActionMasked()==MotionEvent.ACTION_UP){
+                        List<long[]> selected=selectedSleeps(sleepSpans,pressTime,dragTime);
+                        cancelErase();
+                        if(moved && next!=0 && !selected.isEmpty())actions.confirmSleepErase(selected);
+                    }
+                }else{
+                    if(moved || e.getActionMasked()==MotionEvent.ACTION_UP)cancelErase();
+                    if(!moved && e.getActionMasked()==MotionEvent.ACTION_UP)handleTap(downX,downY);
+                }
                 break;
+            case MotionEvent.ACTION_POINTER_DOWN:
             case MotionEvent.ACTION_CANCEL:
+                cancelErase();
                 moved=true;
                 break;
         }
@@ -1080,7 +1193,7 @@ final class DashboardView extends View {
         for(int n=0;n<records.length();n++){
             org.json.JSONObject r=records.optJSONObject(n);
             if(r==null || !"confirmed".equals(r.optString("state")) || r.optLong("end")<=r.optLong("start"))continue;
-            sleepSpans.add(new long[]{r.optLong("start"),r.optLong("end"),"nap".equals(r.optString("kind"))?1:0});
+            sleepSpans.add(new long[]{r.optLong("start"),r.optLong("end"),"nap".equals(r.optString("kind"))?1:0,r.optLong("id")});
             org.json.JSONArray checks=r.optJSONArray("checks");
             if(checks==null)continue;
             for(int k=0;k<checks.length();k++){

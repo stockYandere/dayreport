@@ -30,20 +30,22 @@ public class Store extends SQLiteOpenHelper {
   }
   return out;
  }
- public synchronized JSONArray all() throws Exception {JSONArray a=new JSONArray();Cursor c=getReadableDatabase().rawQuery("SELECT * FROM records WHERE state!='dismissed' AND (state='confirmed' OR end-start>="+SleepLogic.MIN_CANDIDATE+") ORDER BY end DESC",null);try{while(c.moveToNext())a.put(new JSONObject().put("id",c.getLong(0)).put("start",c.getLong(1)).put("end",c.getLong(2)).put("state",c.getString(3)).put("kind",c.getString(4)).put("zone",c.getString(5)).put("note",c.getString(6)).put("checks",new JSONArray(c.getString(7))));}finally{c.close();}return a;}
+ public synchronized JSONArray all() throws Exception {JSONArray a=new JSONArray();Cursor c=getReadableDatabase().rawQuery("SELECT * FROM records WHERE (state='confirmed' OR state='candidate' AND end-start>="+SleepLogic.MIN_CANDIDATE+") ORDER BY end DESC",null);try{while(c.moveToNext())a.put(new JSONObject().put("id",c.getLong(0)).put("start",c.getLong(1)).put("end",c.getLong(2)).put("state",c.getString(3)).put("kind",c.getString(4)).put("zone",c.getString(5)).put("note",c.getString(6)).put("checks",new JSONArray(c.getString(7))));}finally{c.close();}return a;}
  private boolean conflict(SQLiteDatabase d,long s,long e,long id){Cursor c=d.rawQuery("SELECT id FROM records WHERE state='confirmed' AND id!=? AND start<? AND end>?",new String[]{""+id,""+e,""+s});try{return c.moveToFirst();}finally{c.close();}}
  // 앱과 백그라운드가 동시에 수집해도 선택과 교체는 한 트랜잭션에서 처리한다.
  public synchronized void collect(List<SleepLogic.Gap> gaps,long now,boolean allowAuto){
   SQLiteDatabase d=getWritableDatabase();
   d.beginTransaction();
   try{
+   List<SleepLogic.Gap> eligible=new ArrayList<>();
+   for(SleepLogic.Gap g:gaps)if(!erased(d,g.start,g.end))eligible.add(g);
    // 예전 근무 설정으로 만들어진 후보를 그대로 확정하지 않는다.
    if(allowAuto){
-    for(Map.Entry<Long,SleepLogic.Gap> item:SleepLogic.longestPerDay(gaps,now).entrySet()){
+    for(Map.Entry<Long,SleepLogic.Gap> item:SleepLogic.longestPerDay(eligible,now).entrySet()){
      confirmLongest(d,item.getKey(),item.getValue());
     }
    }
-   for(SleepLogic.Gap g:gaps){
+   for(SleepLogic.Gap g:eligible){
     if(conflict(d,g.start,g.end,-1))continue;
     if(similar(d,g.start,g.end)){
      if(!g.checks.isEmpty()){
@@ -128,8 +130,33 @@ public class Store extends SQLiteOpenHelper {
   v.put("checks",checks(gap).toString());
   d.insertOrThrow("records",null,v);
  }
+ // 지웠던 시각을 포함하는 미사용 구간은 길이가 바뀌어도 다시 수면으로 만들지 않는다.
+ private boolean erased(SQLiteDatabase d,long start,long end){
+  try(Cursor c=d.rawQuery("SELECT 1 FROM records WHERE state='erased' AND start<? AND end>? LIMIT 1",
+      new String[]{""+end,""+start})){
+   return c.moveToFirst();
+  }
+ }
+
+ // 확인창에 표시했던 ID와 양 끝 시각이 모두 일치할 때만 일괄 처리한다.
+ public synchronized void eraseSleeps(List<long[]> selected){
+  SQLiteDatabase d=getWritableDatabase();
+  d.beginTransaction();
+  try{
+   ContentValues v=new ContentValues();
+   v.put("state","erased");
+   for(long[] span:selected){
+    String[] args={""+span[3],""+span[0],""+span[1]};
+    if(span[2]!=0 || d.update("records",v,
+        "id=? AND start=? AND end=? AND state='confirmed' AND kind='sleep'",args)!=1)
+     throw new IllegalStateException("수면 기록이 변경됐어.");
+   }
+   d.setTransactionSuccessful();
+  }finally{d.endTransaction();}
+ }
  public synchronized void remove(long id){ContentValues v=new ContentValues();v.put("state","dismissed");getWritableDatabase().update("records",v,"id=?",new String[]{""+id});}
  public synchronized boolean isDismissed(long start,long end){
+  if(erased(getReadableDatabase(),start,end))return true;
   Cursor c=getReadableDatabase().rawQuery("SELECT start,end FROM records WHERE state='dismissed' AND start<? AND end>?",new String[]{""+end,""+start});
   try{while(c.moveToNext()){long s=c.getLong(0),e=c.getLong(1),overlap=Math.min(end,e)-Math.max(start,s);if(overlap>0&&overlap>=.8*(end-start)&&overlap>=.8*(e-s))return true;}return false;}finally{c.close();}
  }

@@ -40,10 +40,38 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   final int token=++generation;dashboard.setLoading(true);
   executor.execute(new Runnable(){public void run(){try{
    final List<Models.DayRecord> days=repository.loadSevenDays();final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
+   for(Iterator<SleepLogic.Gap> it=gaps.iterator();it.hasNext();){
+    SleepLogic.Gap g=it.next();
+    if(store.isDismissed(g.start,g.end))it.remove();
+   }
    runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;nativeDays=days;unusedGaps=gaps;dashboard.setUnusedGaps(gaps);dashboard.setData(days);dashboard.setSleepRecords(records);}});
   }catch(final Exception e){runOnUiThread(new Runnable(){public void run(){if(token!=generation||isDestroyed())return;dashboard.setError("기록을 읽지 못했어. 사용정보 접근을 확인한 뒤 새로고침해 줘.");}});}}});
  }
  public void openWebPage(String tab){if(!webReady)return;dashboard.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);web.evaluateJavascript("openRoute("+JSONObject.quote(tab)+")",null);}
+ public void confirmSleepErase(List<long[]> selected){
+  if(isFinishing()||isDestroyed()||selected.isEmpty())return;
+  java.text.SimpleDateFormat stamp=new java.text.SimpleDateFormat("M/d HH:mm",Locale.KOREA);
+  StringBuilder ranges=new StringBuilder();
+  for(int i=selected.size()-1;i>=0;i--){
+   long[] span=selected.get(i);
+   ranges.append(stamp.format(new Date(span[0]))).append(" – ")
+         .append(stamp.format(new Date(span[1]))).append('\n');
+  }
+  new AlertDialog.Builder(this)
+   .setTitle("수면 "+selected.size()+"건을 지울까?")
+   .setMessage(ranges+"\n위 수면 기록 전체가 삭제돼.\n앱 사용과 낮잠 기록은 그대로 남아.")
+   .setNegativeButton("취소",null)
+   .setPositiveButton("지우기",(dialog,which)->{
+    try{
+     store.eraseSleeps(selected);
+     if(webReady)web.evaluateJavascript("lastRefresh=0",null);
+     Toast.makeText(this,"수면 "+selected.size()+"건을 지웠어.",Toast.LENGTH_SHORT).show();
+    }catch(Exception ex){
+     Toast.makeText(this,"기록이 바뀌었거나 삭제하지 못했어. 다시 선택해 줘.",Toast.LENGTH_LONG).show();
+    }
+    refreshData();
+   }).show();
+ }
  public void showSleepCandidates(long day,long start,long end){
   if(!webReady)return;
   // 선택한 날짜와 겹치는 4시간 이상 미사용 구간(전날에서 이어지는 밤, 당일 낮잠 모두). 최근 순.
