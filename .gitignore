@@ -3,6 +3,7 @@ output/
 classes/
 dex/
 *.apk
+!updates/dayreport-*.apk
 signing.jks
 node_modules/
 gen/

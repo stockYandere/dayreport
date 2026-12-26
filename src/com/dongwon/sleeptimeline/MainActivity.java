@@ -19,18 +19,18 @@ public class MainActivity extends Activity implements DashboardView.Actions {
    else host.setPadding(in.getSystemWindowInsetLeft(),in.getSystemWindowInsetTop(),in.getSystemWindowInsetRight(),in.getSystemWindowInsetBottom());
    return in;
   }});host.requestApplyInsets();
-  WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(false);settings.setAllowFileAccess(true);settings.setAllowContentAccess(false);settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);settings.setTextZoom(100);web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+  WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setBlockNetworkLoads(true);settings.setDomStorageEnabled(false);settings.setAllowFileAccess(true);settings.setAllowContentAccess(false);settings.setAllowFileAccessFromFileURLs(false);settings.setAllowUniversalAccessFromFileURLs(false);settings.setTextZoom(100);web.setOverScrollMode(View.OVER_SCROLL_NEVER);
   web.setWebViewClient(new WebViewClient(){public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !r.getUrl().toString().startsWith("file:///android_asset/");}public void onPageFinished(WebView w,String url){webReady=true;w.evaluateJavascript("window.startApp&&startApp("+JSONObject.quote(pendingRoute==null?"report":pendingRoute)+")",null);pendingRoute=null;}});
   web.addJavascriptInterface(new Bridge(),"Native");web.loadUrl("file:///android_asset/index.html");CaptureJob.schedule(this);TodoWidget.scheduleMidnight(this);
  }
  static String route(Intent i){String r=i==null?null:i.getStringExtra(EXTRA_ROUTE);return r;}
  protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);String r=route(intent);if(r==null)return;if(!webReady){pendingRoute=r;dashboard.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);return;}dashboard.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);web.evaluateJavascript("openRoute("+JSONObject.quote(r)+")",null);}
  // 쓰던 일기는 앱을 벗어나는 순간 저장한다(1초 자동 저장을 기다리지 않음).
- protected void onPause(){if(web!=null&&webReady)web.evaluateJavascript("window.flushDiary&&flushDiary()",null);super.onPause();}
+ protected void onPause(){AppUpdates.pause(this);if(web!=null&&webReady)web.evaluateJavascript("window.flushDiary&&flushDiary()",null);super.onPause();}
  // 잠금 화면 버튼을 쓰려면 Android 13부터 알림 권한이 필요하다. 거절해도 앱·위젯 버튼은 동작한다.
  void askNotificationPermission(){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},12);}
  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);SleepRecorder.update(this);}
- protected void onResume(){super.onResume();SleepRecorder.update(this);if(dashboard!=null)refreshData();if(web!=null&&webReady)web.evaluateJavascript("window.refresh&&refresh()",null);}
+ protected void onResume(){super.onResume();AppUpdates.resume(this);SleepRecorder.update(this);if(dashboard!=null)refreshData();if(web!=null&&webReady)web.evaluateJavascript("window.refresh&&refresh()",null);}
  public void onBackPressed(){if(web.getVisibility()==View.VISIBLE)web.evaluateJavascript("window.back&&back()",null);else if(!dashboard.backToTimeline())finish();}
  protected void onDestroy(){generation++;executor.shutdownNow();if(web!=null){web.removeJavascriptInterface("Native");web.destroy();}if(store!=null)store.close();super.onDestroy();}
  public void openUsageAccessSettings(){try{startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));}}
@@ -165,6 +165,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   return o.put("tasks",tasks.finished(start,end)).put("diary",DiaryStore.preview(entry.getString("text"))).put("diaryLength",entry.getString("text").length());
  }
  public class Bridge {
+  @JavascriptInterface public void checkUpdate(){runOnUiThread(()->AppUpdates.check(MainActivity.this,true));}
   @JavascriptInterface public void dashboard(int page){showDashboard(page);}
   @JavascriptInterface public void dashboardAt(int page,long day){showDashboard(page,day);}
   @JavascriptInterface public String recorder(){try{return SleepRecorder.stateJson(MainActivity.this).put("ok",true).toString();}catch(Exception e){return error(e);}}

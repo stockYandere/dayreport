@@ -22,9 +22,14 @@ p=Path(sys.argv[1])
 with zipfile.ZipFile(p/'unsigned.apk','a',zipfile.ZIP_DEFLATED) as z:z.write(p/'dex/classes.dex','classes.dex')
 PY
 "$BUILD_DIR/zipalign" -f 4 "$TASK_DIR/unsigned.apk" "$TASK_DIR/aligned.apk"
-if [ ! -f "$TASK_DIR/signing.jks" ]; then
- /usr/lib/jvm/java-17-openjdk-amd64/bin/keytool -genkeypair -keystore "$TASK_DIR/signing.jks" -storepass sleep-timeline-local -keypass sleep-timeline-local -alias sleeptimeline -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=dayreport'
+if [ ! -s "$TASK_DIR/signing.jks" ]; then
+ echo '업데이트에 필요한 기존 서명 키가 없습니다.' >&2
+ exit 1
 fi
-"$BUILD_DIR/apksigner" sign --ks "$TASK_DIR/signing.jks" --ks-pass pass:sleep-timeline-local --key-pass pass:sleep-timeline-local --out "$TASK_DIR/output/v3.12.0-dayreport.apk" "$TASK_DIR/aligned.apk"
-"$BUILD_DIR/apksigner" verify --verbose "$TASK_DIR/output/v3.12.0-dayreport.apk"
-"$BUILD_DIR/aapt" dump badging "$TASK_DIR/output/v3.12.0-dayreport.apk"
+"$BUILD_DIR/apksigner" sign --ks "$TASK_DIR/signing.jks" --ks-pass pass:sleep-timeline-local --key-pass pass:sleep-timeline-local --out "$TASK_DIR/output/v3.13.0-dayreport.apk" "$TASK_DIR/aligned.apk"
+"$BUILD_DIR/apksigner" verify --verbose "$TASK_DIR/output/v3.13.0-dayreport.apk"
+"$BUILD_DIR/aapt" dump badging "$TASK_DIR/output/v3.13.0-dayreport.apk"
+
+if [ "${1:-}" = "--update" ]; then
+ python3 "$TASK_DIR/prepare-update.py" "$BUILD_DIR" "$TASK_DIR/output/v3.13.0-dayreport.apk"
+fi
