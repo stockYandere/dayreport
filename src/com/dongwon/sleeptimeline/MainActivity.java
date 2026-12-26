@@ -54,6 +54,11 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   historyEnd=day<TaskStore.dayStart(oldest.getTimeInMillis())?day:0;
   dashboard.selectDayStart(day);
  }
+ public void loadUsageWindow(long selected,long end){
+  historyEnd=end<TaskStore.dayStart(System.currentTimeMillis())?end:0;
+  dashboard.selectDayStart(selected);
+  refreshData();
+ }
  public void refreshData(){
   dashboard.setPermissionGranted(UsageReader.allowed(this));
   if(!UsageReader.allowed(this))return;

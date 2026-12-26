@@ -88,6 +88,7 @@ final class DashboardView extends View {
 
         void refreshData();
         void pickUsageDay(long selected);
+        void loadUsageWindow(long selected,long end);
         void openWebPage(String tab);
         void confirmSleepErase(List<long[]> records);
         void showSleepCandidates(long day,long start,long end);
@@ -174,7 +175,7 @@ final class DashboardView extends View {
 
     @Override // android.view.View
     protected void onDetachedFromWindow() {
-        cancelErase();
+        cancelGesture();
         removeCallbacks(this.clockRefresh);
         super.onDetachedFromWindow();
     }
@@ -187,7 +188,7 @@ final class DashboardView extends View {
     }
 
     void setLoading(boolean z) {
-        if(z)cancelErase();
+        if(z)cancelGesture();
         this.loading = z;
         this.errorMessage = null;
         invalidate();
@@ -1093,10 +1094,35 @@ final class DashboardView extends View {
         return result;
     }
 
+    private final DaySwipe daySwipe=new DaySwipe();
+
+    private void cancelGesture(){
+        daySwipe.cancel();
+        cancelErase();
+        moved=true;
+    }
+
+    private void shiftDay(int step){
+        if(step==0 || page!=0 || loading || grid==null || selectedDay>=days.size())return;
+        long today=TaskStore.dayStart(System.currentTimeMillis());
+        long current=days.get(selectedDay).dayStart;
+        long target=DaySwipe.adjacent(current,step,today);
+        if(target==current || target<=0)return;
+        int index=selectedDay+step;
+        if(index>=0 && index<days.size() && days.get(index).dayStart==target){
+            selectedDay=index;
+            appListPage=0;
+            invalidate();
+        }else{
+            actions.loadUsageWindow(target,DaySwipe.windowEnd(target,step,today));
+        }
+    }
+
     private long pressTime, dragTime;
     private boolean erasing;
     private final Runnable beginErase = () -> {
         if (pressTime == 0 || moved || !isShown() || loading || grid == null) return;
+        daySwipe.cancel();
         erasing = true;
         dragTime = pressTime;
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -1143,7 +1169,7 @@ final class DashboardView extends View {
 
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
-        if(!focus){cancelErase();moved=true;}
+        if(!focus)cancelGesture();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -1152,6 +1178,7 @@ final class DashboardView extends View {
             case MotionEvent.ACTION_DOWN:
                 cancelErase();
                 downX=x;downY=y;moved=false;
+                daySwipe.start(page==0 && !loading && grid!=null && timelineRect.contains(x,y));
                 pressTime=touchTime(x,y,true);
                 if(pressTime!=0)postDelayed(beginErase,ViewConfiguration.getLongPressTimeout());
                 break;
@@ -1168,13 +1195,17 @@ final class DashboardView extends View {
                     }
                 }else{
                     if(moved || e.getActionMasked()==MotionEvent.ACTION_UP)cancelErase();
-                    if(!moved && e.getActionMasked()==MotionEvent.ACTION_UP)handleTap(downX,downY);
+                    daySwipe.move(x-downX,y-downY,touchSlop);
+                    if(e.getActionMasked()==MotionEvent.ACTION_UP){
+                        int step=daySwipe.finish(x-downX,y-downY,dp(1),touchSlop);
+                        if(!moved)handleTap(downX,downY);
+                        else if(step!=0)shiftDay(step);
+                    }
                 }
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
             case MotionEvent.ACTION_CANCEL:
-                cancelErase();
-                moved=true;
+                cancelGesture();
                 break;
         }
         return true;

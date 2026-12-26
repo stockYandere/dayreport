@@ -1,8 +1,14 @@
-# dayreport 3.13.1
+# dayreport 3.13.2
+
+- 시간대 중앙 그래프를 오른쪽으로 밀면 전날, 왼쪽으로 밀면 다음 날이 열린다. 한 번에 하루만 이동하며 오늘 이후로는 넘어가지 않는다. 표시 중인 7일 범위를 벗어나면 이어지는 날짜를 불러온다.
+- 짧게 누르면 그 시간의 상세 사용 내역이 열린다. 수면 막대를 꾹 눌러 진동이 온 뒤 드래그하면 기존 수면 삭제 동작이 유지된다.
+- [3.13.2 설치 파일](https://raw.githubusercontent.com/stockYandere/dayreport/ccr-9f75daea-5kn4k2/updates/dayreport-3132.apk)
+
+## 3.13.1
 
 - 시간대의 색 막대 안에 사용한 앱 이름을 표시한다. 같은 시간 안에서 같은 앱을 연속으로 쓰면 10분 경계를 넘어 이름을 한 번만 표시한다. 기존의 10분별 대표 앱 선정과 사용시간 집계는 유지한다.
 - 공간이 좁으면 글자 크기를 줄인 다음 짧은 이름을 쓴다. 한 글자도 들어가지 않는 짧은 막대에는 색만 표시한다. 시간을 누르면 전체 앱 목록을 볼 수 있다.
-- 3.13.0은 앱을 열면 업데이트를 확인한다. 더 이전 버전이라면 [최신 설치 파일](https://raw.githubusercontent.com/stockYandere/dayreport/ccr-9f75daea-5kn4k2/updates/dayreport-3131.apk)을 받아 기존 앱 위에 설치한다.
+- 3.13.0은 앱을 열면 업데이트를 확인한다. 더 이전 버전이라면 [3.13.1 설치 파일](https://raw.githubusercontent.com/stockYandere/dayreport/ccr-9f75daea-5kn4k2/updates/dayreport-3131.apk)을 받아 기존 앱 위에 설치한다.
 
 ## 3.13.0
 
