@@ -64,6 +64,8 @@ final class DashboardView extends View {
     private final RectF permissionRect;
     private final RectF previousPageRect;
     private final RectF refreshRect;
+    private final RectF historyRect=new RectF(), filterRect=new RectF();
+    private boolean showAllApps;
     private int safeInsetBottom;
     private int safeInsetTop;
     private final RectF secondNavRect;
@@ -85,6 +87,7 @@ final class DashboardView extends View {
         void openUsageAccessSettings();
 
         void refreshData();
+        void pickUsageDay(long selected);
         void openWebPage(String tab);
         void confirmSleepErase(List<long[]> records);
         void showSleepCandidates(long day,long start,long end);
@@ -230,6 +233,15 @@ final class DashboardView extends View {
         this.refreshRect.set(width - dp(70.0f), dp3, width, dp(38.0f) + dp3);
         drawRoundRect(canvas, this.refreshRect, dp(18.0f), CARD_2);
         drawText(canvas, this.loading ? "읽는 중" : "새로고침", this.refreshRect.centerX(), this.refreshRect.centerY() + dp(5.0f), 11.0f, this.loading ? SUBTLE : BLUE, true, Paint.Align.CENTER);
+        historyRect.setEmpty();
+        filterRect.setEmpty();
+        if(permissionGranted){
+            long chosen=selectedDay<days.size()?days.get(selectedDay).dayStart:System.currentTimeMillis();
+            String label=new SimpleDateFormat("yy.MM.dd",Locale.KOREA).format(new Date(chosen))+" ▾";
+            historyRect.set(refreshRect.left-dp(88),dp3,refreshRect.left-dp(6),refreshRect.bottom);
+            drawRoundRect(canvas,historyRect,dp(16),CARD_2);
+            drawText(canvas,label,historyRect.centerX(),historyRect.centerY()+dp(4),11,BLUE,true,Paint.Align.CENTER);
+        }
         float drawDateSelector = drawDateSelector(canvas, dp, width, dp3 + dp(46.0f));
         float dp4 = height - dp(10.0f);
         if (!this.permissionGranted) {
@@ -716,18 +728,21 @@ final class DashboardView extends View {
     private void drawAppsPage(Canvas canvas, Models.DayRecord dayRecord, float f, float f2, float f3, float f4) {
         DashboardView dashboardView = this;
         float f5 = f;
-        List<Models.AppTotal> filteredApps = filteredApps(dayRecord);
+        List<Models.AppTotal> filteredApps = visibleApps(dayRecord);
         RectF rectF = new RectF(f5, f3, f2, dashboardView.dp(204.0f) + f3);
         dashboardView.drawRoundRect(canvas, rectF, dashboardView.dp(24.0f), -15263459);
         dashboardView.drawText(canvas, formatDuration(sumAppDuration(dayRecord)), dashboardView.dp(20.0f) + f5, dashboardView.dp(35.0f) + f3, 24.0f, TEXT, true, Paint.Align.LEFT);
         dashboardView.drawText(canvas, "총 실제 실행 시간", f5 + dashboardView.dp(20.0f), f3 + dashboardView.dp(57.0f), 11.0f, MUTED, false, Paint.Align.LEFT);
-        dashboardView.drawText(canvas, "최근 7일", f2 - dashboardView.dp(20.0f), f3 + dashboardView.dp(35.0f), 11.0f, BLUE, true, Paint.Align.RIGHT);
+        dashboardView.drawText(canvas, isToday(days.get(days.size()-1).dayStart)?"최근 7일":"선택한 7일", f2 - dashboardView.dp(20.0f), f3 + dashboardView.dp(35.0f), 11.0f, BLUE, true, Paint.Align.RIGHT);
         dashboardView.drawWeekBars(canvas, f5 + dashboardView.dp(20.0f), f2 - dashboardView.dp(18.0f), f3 + dashboardView.dp(74.0f), f3 + dashboardView.dp(168.0f));
         float dp = rectF.bottom + dashboardView.dp(12.0f);
         dashboardView.drawText(canvas, "앱별 사용시간", f5, dp + dashboardView.dp(19.0f), 16.0f, TEXT, true, Paint.Align.LEFT);
         Canvas canvas2 = canvas;
         float f6 = f2;
-        dashboardView.drawText(canvas2, appFilterCaption(dayRecord,filteredApps.size()), f6, dp + dashboardView.dp(19.0f), 10.0f, MUTED, false, Paint.Align.RIGHT);
+        String filter=showAllApps?"전체 "+filteredApps.size()+"개 · 요약 보기":"전체 "+dayRecord.totals.size()+"개 보기";
+        filterRect.set(f6-dp(120),dp-dp(2),f6,dp+dp(28));
+        drawRoundRect(canvas,filterRect,dp(10),CARD_2);
+        drawText(canvas,filter,filterRect.centerX(),filterRect.centerY()+dp(4),11,BLUE,true,Paint.Align.CENTER);
         float dp2 = dp + dashboardView.dp(30.0f);
         float dp3 = dashboardView.dp(38.0f);
         float max = Math.max(dashboardView.dp(68.0f), (f4 - dp2) - dp3);
@@ -738,8 +753,8 @@ final class DashboardView extends View {
         if (filteredApps.isEmpty()) {
             RectF rectF2 = new RectF(f5, dp2, f6, f4 - dashboardView.dp(6.0f));
             dashboardView.drawRoundRect(canvas2, rectF2, dashboardView.dp(18.0f), CARD);
-            dashboardView.drawText(canvas2, "10분 이상 사용한 앱이 없습니다", rectF2.centerX(), rectF2.centerY() - dashboardView.dp(3.0f), 15.0f, MUTED, true, Paint.Align.CENTER);
-            dashboardView.drawText(canvas, "짧게 사용한 앱은 목록에서 숨깁니다", rectF2.centerX(), rectF2.centerY() + dashboardView.dp(22.0f), 10.0f, SUBTLE, false, Paint.Align.CENTER);
+            dashboardView.drawText(canvas2, "저장된 앱 사용 기록이 없어", rectF2.centerX(), rectF2.centerY() - dashboardView.dp(3.0f), 15.0f, MUTED, true, Paint.Align.CENTER);
+            dashboardView.drawText(canvas, "위 날짜를 눌러 다른 날을 확인해 줘.", rectF2.centerX(), rectF2.centerY() + dashboardView.dp(22.0f), 10.0f, SUBTLE, false, Paint.Align.CENTER);
             dashboardView.previousPageRect.setEmpty();
             dashboardView.nextPageRect.setEmpty();
             appRowRects.clear();
@@ -869,7 +884,7 @@ final class DashboardView extends View {
         float dp2 = f + dp(14.0f);
         drawAppIcon(canvas, appTotal.app, dp2, f3 + ((f4 - dp) / 2.0f), dp);
         float dp3 = dp2 + dp(48.0f);
-        drawText(canvas, ellipsize(appTotal.app.label, 21), dp3, f3 + dp(23.0f), 13.0f, TEXT, true, Paint.Align.LEFT);
+        drawText(canvas, ellipsizeToWidth(appTotal.app.label,f2-dp3-dp(23)-textWidth(formatDuration(appTotal.duration),13),13), dp3, f3 + dp(23.0f), 13.0f, TEXT, true, Paint.Align.LEFT);
         drawText(canvas, formatDuration(appTotal.duration), f2 - dp(15.0f), f3 + dp(23.0f), 13.0f, BLUE, true, Paint.Align.RIGHT);
         drawText(canvas, ellipsizeToWidth(formatBlocks(Models.blocks(appTotal.sessions, Long.MIN_VALUE, Long.MAX_VALUE, Models.BLOCK_GAP)), (f2 - dp3) - dp(17.0f), 9.0f), dp3, f3 + dp(43.0f), 9.0f, MUTED, false, Paint.Align.LEFT);
     }
@@ -1089,6 +1104,16 @@ final class DashboardView extends View {
 
     private void handleTap(float f, float f2) {
         int i;
+        if(historyRect.contains(f,f2)){
+            actions.pickUsageDay(selectedDay<days.size()?days.get(selectedDay).dayStart:0);
+            return;
+        }
+        if(page==1 && filterRect.contains(f,f2)){
+            showAllApps=!showAllApps;
+            appListPage=0;
+            invalidate();
+            return;
+        }
         if(page==0 && axisSwitch.contains(f,f2)){
             compactAcross=!compactAcross;
             getContext().getSharedPreferences("settings",0).edit().putBoolean("hoursAcross",compactAcross).apply();
@@ -1136,7 +1161,7 @@ final class DashboardView extends View {
                 }
             }
             if (this.selectedDay < this.days.size()) {
-                i = Math.max(1, ((filteredApps(this.days.get(this.selectedDay)).size() + this.appsPerPage) - 1) / this.appsPerPage);
+                i = Math.max(1, ((visibleApps(this.days.get(this.selectedDay)).size() + this.appsPerPage) - 1) / this.appsPerPage);
             } else {
                 i = 1;
             }
@@ -1236,7 +1261,9 @@ final class DashboardView extends View {
         if(out.isEmpty()&&!dayRecord.totals.isEmpty())out.addAll(dayRecord.totals.subList(0,Math.min(3,dayRecord.totals.size())));return out;
     }
 
-    private static String appFilterCaption(Models.DayRecord day,int count){for(Models.AppTotal a:day.totals)if(a.duration>=MIN_VISIBLE_APP)return "10분 이상 · "+count+"개";return count>0?"10분 미만 · 상위 "+count+"개":"10분 이상 · 0개";}
+    private List<Models.AppTotal> visibleApps(Models.DayRecord day){
+        return showAllApps?day.totals:filteredApps(day);
+    }
 
     // "3번 · 14:03–14:21 · 22:10 +1": 10분 안에 다시 연 것은 한 번으로 센다.
     private String formatBlocks(List<Models.UseBlock> blocks) {

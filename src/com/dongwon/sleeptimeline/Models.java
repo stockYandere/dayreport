@@ -14,7 +14,9 @@ final class Models {
     static final class AppMeta {
         int color;
         final Bitmap icon;
-        final String label;
+        String label;
+        int category=-1;
+        boolean resolvedLabel;
         final String packageName;
 
         AppMeta(String str, String str2, int i, Bitmap bitmap) {

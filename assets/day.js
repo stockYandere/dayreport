@@ -17,7 +17,7 @@ function renderReport(){
  const sleepItems=Logic.segments(data.records,day).map(s=>`<span class="day-seg sleep ${s.kind==='nap'?'nap':''} ${s.state==='candidate'?'candidate':''}" style="left:${s.left}%;width:${s.width}%">${checkMarks(s,day)}</span>`).join('');
  const useItems=(r.spans||[]).map(([s,e])=>`<span class="day-seg use" style="left:${Day.percent(s,day)}%;width:${Math.max(.4,Day.percent(e,day)-Day.percent(s,day))}%"></span>`).join('');
  const doneItems=done.map(t=>`<span class="day-tick" style="left:${Day.percent(t.finished,day)}%" title="${esc(Logic.time(t.finished)+' '+t.title)}"></span>`).join('');
- const usage=!r.ok?'<b>—</b><small>불러오지 못함</small>':!r.permission?'<b>권한 필요</b><small>사용정보 접근</small>':!r.available?'<b>—</b><small>최근 7일만 조회</small>':`<b>${Logic.duration(r.total||0)}</b><small>${Day.clockLabel(r.first)} – ${Day.clockLabel(r.last)}</small>`;
+ const usage=!r.ok?'<b>—</b><small>불러오지 못함</small>':!r.permission?'<b>권한 필요</b><small>사용정보 접근</small>':!r.available?'<b>—</b><small>저장 기록 없음</small>':`<b>${Logic.duration(r.total||0)}</b><small>${Day.clockLabel(r.first)} – ${Day.clockLabel(r.last)}</small>`;
  const sleepTile=sleep.rows.length?`<b>${Logic.duration(sleep.total)}</b><small>${sleep.main?esc(rowTime(sleep.main)):'낮잠 '+sleep.naps+'회'}</small>`:`<b>기록 없음</b><small>${sleep.pending?'미확정 '+sleep.pending+'개':'직접 기록 가능'}</small>`;
  const limit=reportLimit(),total=Math.ceil(tasks.length/limit);reportPage=Math.min(reportPage,Math.max(0,total-1));
  const apps=(r.apps||[]).slice(0,3).map(a=>`<span class="app-chip"><i class="dot" style="background:${esc(a.color)}"></i>${esc(a.name)} ${Logic.duration(a.ms)}</span>`).join('');

@@ -2,30 +2,18 @@ package com.dongwon.sleeptimeline;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.util.AtomicFile;
 import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Daily device-only usage cache. User-entered activities and settings are stored separately. */
+/** Daily device-only usage archive. User-entered activities and settings are stored separately. */
 final class ReviewStore {
     private static final int DAYS=32;
     private static final String PREF="review-v1";
-    private static final Map<String,Integer> categories=new HashMap<>();
-
-    private static int category(Context ctx,String pkg){
-        Integer known=categories.get(pkg);
-        if(known!=null)return known;
-        int result=-1;
-        try{
-            ApplicationInfo info=ctx.getPackageManager().getApplicationInfo(pkg,0);
-            result=(info.flags & ApplicationInfo.FLAG_IS_GAME)!=0 ? ApplicationInfo.CATEGORY_GAME : info.category;
-        }catch(Exception ignored){}
-        categories.put(pkg,result);
-        return result;
-    }
+    // The 32-day limit applies only to the JS review window. Older files are still
+    // available to the date picker. 3.11's files remain valid without conversion.
     private static File folder(Context ctx){
         return new File(ctx.getNoBackupFilesDir(),"review-usage");
     }
@@ -34,55 +22,85 @@ final class ReviewStore {
         c.add(Calendar.DATE,1-DAYS);
         return TaskStore.dayStart(c.getTimeInMillis());
     }
-    static synchronized void prune(Context ctx){
-        File[] files=folder(ctx).listFiles();
-        if(files==null)return;
-        long cutoff=first();
-        for(File f:files){
-            try{
-                if(Long.parseLong(f.getName().split("[.]")[0])<cutoff)f.delete();
-            }catch(NumberFormatException ignored){}
+
+    private static byte[] readBytes(AtomicFile file)throws IOException{
+        try{return file.readFully();}
+        catch(FileNotFoundException missing){
+            File f=file.getBaseFile();
+            if(f.exists()||new File(f.getPath()+".bak").exists())throw missing;
+            return null;
         }
     }
-    static synchronized void capture(Context ctx,List<Models.DayRecord> days){
-        prune(ctx);
-        if(!UsageReader.allowed(ctx))return;
+
+    // Foreground refresh and background captures may finish out of order. Read,
+    // merge and replace a day under one lock so neither can drop the other's data.
+    static synchronized Models.DayRecord withHistory(Context ctx,UsageRepository repo,
+            long day,List<Models.Session> live,long until){
         File dir=folder(ctx);
-        if(!dir.exists()&&!dir.mkdirs())return;
-        for(Models.DayRecord day:days){
-            // Missing system events cannot establish that there was no usage.
-            if(day.sessions.isEmpty())continue;
-            AtomicFile file=new AtomicFile(new File(dir,Long.toString(day.dayStart)));
-            FileOutputStream out=null;
-            try{
-                Map<String,Integer> ids=new HashMap<>();
-                JSONArray apps=new JSONArray(),runs=new JSONArray();
-                for(Models.Session s:day.sessions){
-                    String pkg=s.app.packageName;
-                    if(!ids.containsKey(pkg)){
-                        ids.put(pkg,apps.length());
-                        apps.put(new JSONArray().put(pkg).put(s.app.label).put(category(ctx,pkg)));
-                    }
-                    runs.put(new JSONArray().put(s.start).put(s.end).put(ids.get(pkg)));
+        AtomicFile file=new AtomicFile(new File(dir,Long.toString(day)));
+        List<Models.Session> combined=new ArrayList<>(live);
+        byte[] prior;
+        long covered=0;
+        try{
+            prior=readBytes(file);
+            if(prior!=null){
+                JSONObject row=new JSONObject(new String(prior,StandardCharsets.UTF_8));
+                if(row.getLong("day")!=day)throw new IOException("Unexpected day");
+                covered=row.optLong("until",0);
+                JSONArray apps=row.getJSONArray("apps"),runs=row.getJSONArray("runs");
+                Models.AppMeta[] meta=new Models.AppMeta[apps.length()];
+                for(int i=0;i<meta.length;i++){
+                    JSONArray app=apps.getJSONArray(i);
+                    meta[i]=repo.archivedApp(app.getString(0),app.getString(1),app.optInt(2,-1));
                 }
-                JSONObject row=new JSONObject().put("day",day.dayStart).put("apps",apps)
-                    .put("runs",runs).put("until",Math.min(System.currentTimeMillis(),TaskStore.nextDay(day.dayStart)));
-                out=file.startWrite();
-                out.write(row.toString().getBytes(StandardCharsets.UTF_8));
-                file.finishWrite(out);
-            }catch(Exception e){if(out!=null)file.failWrite(out);}
+                for(int i=0;i<runs.length();i++){
+                    JSONArray run=runs.getJSONArray(i);
+                    long start=run.getLong(0),end=run.getLong(1);
+                    if(start<day||end<=start)throw new IOException("Invalid interval");
+                    combined.add(new Models.Session(meta[run.getInt(2)],start,end));
+                }
+            }
+        }catch(Exception unreadable){
+            // Never overwrite an unreadable day with an incomplete system response.
+            android.util.Log.w("dayreport","사용 기록을 읽지 못해 기존 파일을 보존했어.",unreadable);
+            return UsageRepository.summarize(day,live);
         }
+        Models.DayRecord result=UsageRepository.summarize(day,combined);
+        if(live.isEmpty())return result;
+        FileOutputStream out=null;
+        try{
+            Map<String,Integer> ids=new HashMap<>();
+            JSONArray apps=new JSONArray(),runs=new JSONArray();
+            for(Models.Session s:result.sessions){
+                String pkg=s.app.packageName;
+                if(!ids.containsKey(pkg)){
+                    ids.put(pkg,apps.length());
+                    apps.put(new JSONArray().put(pkg).put(s.app.label).put(s.app.category));
+                }
+                runs.put(new JSONArray().put(s.start).put(s.end).put(ids.get(pkg)));
+            }
+            byte[] bytes=new JSONObject().put("day",day).put("apps",apps).put("runs",runs)
+                .put("until",Math.max(covered,until)).toString().getBytes(StandardCharsets.UTF_8);
+            if(Arrays.equals(prior,bytes))return result;
+            if(!dir.exists()&&!dir.mkdirs())throw new IOException("Storage unavailable");
+            out=file.startWrite();
+            out.write(bytes);
+            file.finishWrite(out);
+        }catch(Exception e){
+            if(out!=null)file.failWrite(out);
+            android.util.Log.w("dayreport","앱 사용 기록을 저장하지 못했어.",e);
+        }
+        return result;
     }
     static synchronized JSONObject read(Context ctx)throws Exception{
-        prune(ctx);
         JSONArray usage=new JSONArray();
         long now=System.currentTimeMillis();
         boolean allowed=UsageReader.allowed(ctx);
         if(allowed)for(long day=first();day<=now;day=TaskStore.nextDay(day)){
             File f=new File(folder(ctx),Long.toString(day));
-            if(!f.exists())continue;
             try{
-                usage.put(new JSONObject(new String(new AtomicFile(f).readFully(),StandardCharsets.UTF_8)));
+                byte[] bytes=readBytes(new AtomicFile(f));
+                if(bytes!=null)usage.put(new JSONObject(new String(bytes,StandardCharsets.UTF_8)));
             }catch(Exception ignored){}
         }
         return new JSONObject().put("ok",true).put("usage",usage).put("permission",allowed)

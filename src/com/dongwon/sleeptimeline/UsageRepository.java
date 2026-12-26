@@ -37,7 +37,12 @@ final class UsageRepository {
     private final Map<String, Models.AppMeta> appCache = new HashMap();
     private final Set<String> excludedPackages = new HashSet();
 
-    UsageRepository(Context context) {
+    private final boolean loadIcons;
+
+    UsageRepository(Context context) {this(context,true);}
+
+    UsageRepository(Context context,boolean loadIcons) {
+        this.loadIcons=loadIcons;
         this.context = context.getApplicationContext();
         this.packageManager = context.getPackageManager();
         this.usageStatsManager = (UsageStatsManager) context.getSystemService("usagestats");
@@ -56,23 +61,39 @@ final class UsageRepository {
         }
     }
 
-    synchronized List<Models.DayRecord> loadSevenDays() {
-        ArrayList arrayList = new ArrayList();
-        Calendar calendar = Calendar.getInstance();
+    synchronized List<Models.DayRecord> loadWeek(long endDay) {
+        List<Models.DayRecord> days=new ArrayList<>();
+        Calendar calendar=Calendar.getInstance();
+        calendar.setTimeInMillis(endDay);
         setStartOfDay(calendar);
-        for (int i = 6; i >= 0; i--) {
-            Calendar calendar2 = (Calendar) calendar.clone();
-            calendar2.add(6, -i);
-            arrayList.add(loadDay(calendar2.getTimeInMillis()));
+        calendar.add(Calendar.DATE,-6);
+        for(int i=0;i<7;i++){
+            days.add(loadDay(calendar.getTimeInMillis()));
+            calendar.add(Calendar.DATE,1);
         }
-        assignColors(arrayList);
-        return arrayList;
+        assignColors(days);
+        return days;
     }
 
     synchronized Models.DayRecord loadDay(long dayStart) {
-        Calendar cal=Calendar.getInstance();cal.setTimeInMillis(dayStart);cal.add(Calendar.DATE,1);
-        long end=Math.min(cal.getTimeInMillis(),System.currentTimeMillis());
-        if(end<=dayStart||usageStatsManager==null)return Models.DayRecord.empty(dayStart);
+        long now=System.currentTimeMillis();
+        long end=Math.min(TaskStore.nextDay(dayStart),now);
+        if(end<=dayStart||!UsageReader.allowed(context))return Models.DayRecord.empty(dayStart);
+        Calendar oldest=Calendar.getInstance();
+        oldest.setTimeInMillis(now);
+        setStartOfDay(oldest);
+        oldest.add(Calendar.DATE,-6);
+        List<Models.Session> live=Collections.emptyList();
+        if(dayStart>=oldest.getTimeInMillis()&&usageStatsManager!=null){
+            try{live=querySessions(dayStart,end);}
+            catch(RuntimeException unavailable){
+                android.util.Log.w("dayreport","시스템 조회 실패, 보관 기록 사용",unavailable);
+            }
+        }
+        return ReviewStore.withHistory(context,this,dayStart,live,end);
+    }
+
+    private List<Models.Session> querySessions(long dayStart,long end){
         UsageEvents events=usageStatsManager.queryEvents(dayStart-43200000,end);
         UsageEvents.Event event=new UsageEvents.Event();
         Map<String,Long> active=new HashMap<String,Long>();List<Models.Session> sessions=new ArrayList<Models.Session>();
@@ -84,11 +105,41 @@ final class UsageRepository {
             else if(type==2||type==23){Long start=active.remove(pkg);if(start!=null)addSession(sessions,pkg,start,time,dayStart,end);}
         }
         closeAll(active,sessions,end,dayStart,end);
-        Collections.sort(sessions,new Comparator<Models.Session>(){public int compare(Models.Session a,Models.Session b){return Long.compare(a.start,b.start);}});
-        List<Models.AppTotal> totals=new ArrayList<Models.AppTotal>();
-        for(List<Models.Session> group:Models.groupSessions(sessions).values()){long duration=0;for(Models.Session item:group)duration+=item.duration();totals.add(new Models.AppTotal(group.get(0).app,duration,group));}
-        Collections.sort(totals,new Comparator<Models.AppTotal>(){public int compare(Models.AppTotal a,Models.AppTotal b){return Long.compare(b.duration,a.duration);}});
-        long first=sessions.isEmpty()?-1:sessions.get(0).start,last=-1;for(Models.Session item:sessions)last=Math.max(last,item.end);
+        return sessions;
+    }
+
+    // Union only intervals for the same package. Repeated captures, a growing
+    // foreground session and reinstalling the same package are all idempotent.
+    static Models.DayRecord summarize(long dayStart,List<Models.Session> input){
+        List<Models.Session> sessions=new ArrayList<>();
+        List<Models.AppTotal> totals=new ArrayList<>();
+        for(List<Models.Session> group:Models.groupSessions(input).values()){
+            Collections.sort(group,(a,b)->Long.compare(a.start,b.start));
+            List<Models.Session> merged=new ArrayList<>();
+            Models.AppMeta app=group.get(0).app;
+            for(Models.Session item:group){
+                if(item.end<=item.start)continue;
+                int last=merged.size()-1;
+                if(last<0||item.start>=merged.get(last).end){
+                    merged.add(new Models.Session(app,item.start,item.end));
+                }else if(item.end>merged.get(last).end){
+                    merged.set(last,new Models.Session(app,merged.get(last).start,item.end));
+                }
+            }
+            if(merged.isEmpty())continue;
+            sessions.addAll(merged);
+            totals.add(new Models.AppTotal(app,unionDuration(merged),merged));
+        }
+        Collections.sort(sessions,(a,b)->{
+            int order=Long.compare(a.start,b.start);
+            return order!=0?order:a.app.packageName.compareTo(b.app.packageName);
+        });
+        Collections.sort(totals,(a,b)->{
+            int order=Long.compare(b.duration,a.duration);
+            return order!=0?order:a.app.packageName.compareTo(b.app.packageName);
+        });
+        long first=sessions.isEmpty()?-1:sessions.get(0).start,last=-1;
+        for(Models.Session s:sessions)last=Math.max(last,s.end);
         return new Models.DayRecord(dayStart,sessions,totals,unionDuration(sessions),first,last);
     }
 
@@ -132,24 +183,40 @@ final class UsageRepository {
         list.add(new Models.Session(resolveApp(str), max, min));
     }
 
+    Models.AppMeta archivedApp(String pkg,String name,int category){
+        Models.AppMeta app=resolveApp(pkg);
+        if(!app.resolvedLabel&&!name.isEmpty()){
+            app.label=name;
+            app.resolvedLabel=true;
+        }
+        if(app.category<0)app.category=category;
+        return app;
+    }
+
     private Models.AppMeta resolveApp(String str) {
         Bitmap bitmap;
         Models.AppMeta appMeta = this.appCache.get(str);
         if (appMeta != null) {
             return appMeta;
         }
+        int category=-1;
+        boolean resolved=false;
         String simplePackageName = simplePackageName(str);
         try {
             ApplicationInfo applicationInfo = this.packageManager.getApplicationInfo(str, 0);
+            category=(applicationInfo.flags&ApplicationInfo.FLAG_IS_GAME)!=0?ApplicationInfo.CATEGORY_GAME:applicationInfo.category;
             CharSequence applicationLabel = this.packageManager.getApplicationLabel(applicationInfo);
             if (applicationLabel != null && applicationLabel.length() > 0) {
                 simplePackageName = applicationLabel.toString();
+                resolved=true;
             }
-            bitmap = drawableToBitmap(this.packageManager.getApplicationIcon(applicationInfo));
+            bitmap = loadIcons ? drawableToBitmap(this.packageManager.getApplicationIcon(applicationInfo)) : null;
         } catch (Exception e) {
             bitmap = null;
         }
         Models.AppMeta appMeta2 = new Models.AppMeta(str, simplePackageName, OTHER_COLOR, bitmap);
+        appMeta2.category=category;
+        appMeta2.resolvedLabel=resolved;
         this.appCache.put(str, appMeta2);
         return appMeta2;
     }

@@ -34,12 +34,36 @@ public class MainActivity extends Activity implements DashboardView.Actions {
  public void onBackPressed(){if(web.getVisibility()==View.VISIBLE)web.evaluateJavascript("window.back&&back()",null);else if(!dashboard.backToTimeline())finish();}
  protected void onDestroy(){generation++;executor.shutdownNow();if(web!=null){web.removeJavascriptInterface("Native");web.destroy();}if(store!=null)store.close();super.onDestroy();}
  public void openUsageAccessSettings(){try{startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));}}
+ private long historyEnd;
+ public void pickUsageDay(long selected){
+  Calendar c=Calendar.getInstance();
+  if(selected>0)c.setTimeInMillis(selected);
+  DatePickerDialog picker=new DatePickerDialog(this,(view,year,month,day)->{
+   Calendar chosen=Calendar.getInstance();
+   chosen.clear();
+   chosen.set(year,month,day);
+   showDashboard(-1,chosen.getTimeInMillis());
+  },c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DATE));
+  picker.getDatePicker().setMaxDate(System.currentTimeMillis());
+  picker.setButton(DialogInterface.BUTTON_NEUTRAL,"오늘",(dialog,which)->showDashboard(-1,TaskStore.dayStart(System.currentTimeMillis())));
+  picker.show();
+ }
+ private void selectUsageDay(long day){
+  Calendar oldest=Calendar.getInstance();
+  oldest.add(Calendar.DATE,-6);
+  historyEnd=day<TaskStore.dayStart(oldest.getTimeInMillis())?day:0;
+  dashboard.selectDayStart(day);
+ }
  public void refreshData(){
   dashboard.setPermissionGranted(UsageReader.allowed(this));
   if(!UsageReader.allowed(this))return;
   final int token=++generation;dashboard.setLoading(true);
+  final long today=TaskStore.dayStart(System.currentTimeMillis());
+  final long endDay=historyEnd>0?historyEnd:today;
   executor.execute(new Runnable(){public void run(){try{
-   final List<Models.DayRecord> days=repository.loadSevenDays();ReviewStore.capture(MainActivity.this,days);final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
+   if(endDay!=today)repository.loadDay(today);
+   final List<Models.DayRecord> days=repository.loadWeek(endDay);
+   final List<SleepLogic.Gap> gaps=UsageReader.awakeGaps(MainActivity.this,true);store.collect(gaps,System.currentTimeMillis(),!SleepRecorder.load(MainActivity.this).active());final JSONArray records=store.all();
    for(Iterator<SleepLogic.Gap> it=gaps.iterator();it.hasNext();){
     SleepLogic.Gap g=it.next();
     if(store.isDismissed(g.start,g.end))it.remove();
@@ -83,7 +107,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   web.setVisibility(View.VISIBLE);web.evaluateJavascript("openNativeCandidates("+day+","+items.toString()+")",null);
  }
  void showDashboard(final int page){showDashboard(page,-1);}
- void showDashboard(final int page,final long day){runOnUiThread(new Runnable(){public void run(){web.setVisibility(View.GONE);dashboard.setVisibility(View.VISIBLE);if(page>=0)dashboard.setPage(page);if(day>0)dashboard.selectDayStart(day);refreshData();}});}
+ void showDashboard(final int page,final long day){runOnUiThread(new Runnable(){public void run(){web.setVisibility(View.GONE);dashboard.setVisibility(View.VISIBLE);if(page>=0)dashboard.setPage(page);if(day>0)selectUsageDay(day);refreshData();}});}
  // 막대를 누르면 그 시간의 사용을 묶음 단위로 보여 준다. 10분 안에 이어서 쓴 앱들은 한 줄.
  public void showAppsAt(long hour,List<Models.Session> sessions,List<long[]> sleeps){
   java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("HH:mm",Locale.KOREA);
@@ -126,17 +150,16 @@ public class MainActivity extends Activity implements DashboardView.Actions {
  void notifyUI(final String text){runOnUiThread(new Runnable(){public void run(){web.evaluateJavascript("window.nativeNotice&&nativeNotice("+JSONObject.quote(text)+")",null);}});}
  String error(Exception e){return new JSONObjectResult(false,e.getMessage()).text();}
  static class JSONObjectResult{JSONObject j=new JSONObject();JSONObjectResult(boolean ok,String msg){try{j.put("ok",ok).put("message",msg);}catch(Exception ignored){}}String text(){return j.toString();}}
- /* 하루 리포트: 앱 사용(최근 7일만 조회 가능) + 그날 완료·안 함 처리한 일. 수면은 웹 쪽 기록으로 계산한다. */
+ /* 하루 리포트: 보관된 앱 사용 + 그날 완료·안 함 처리한 일. 수면은 웹 쪽 기록으로 계산한다. */
  JSONObject report(long day)throws Exception{
   long start=TaskStore.dayStart(day),end=TaskStore.nextDay(start),now=System.currentTimeMillis();
-  Calendar oldest=Calendar.getInstance();oldest.setTimeInMillis(TaskStore.dayStart(now));oldest.add(Calendar.DATE,-6);
   boolean permission=UsageReader.allowed(this);JSONObject o=new JSONObject().put("ok",true).put("day",start).put("permission",permission).put("now",now);
   JSONArray apps=new JSONArray(),spans=new JSONArray();
-  if(permission&&start>=oldest.getTimeInMillis()&&start<=now){
+  if(permission&&start<=now){
    Models.DayRecord r=repository.loadDay(start);
    for(int n=0;n<Math.min(5,r.totals.size());n++){Models.AppTotal a=r.totals.get(n);apps.put(new JSONObject().put("name",a.app.label).put("ms",a.duration).put("count",a.sessions.size()).put("color",String.format(Locale.US,"#%06X",a.app.color&0xffffff)));}
    long s=-1,e=-1;for(Models.Session x:r.sessions){if(s<0){s=x.start;e=x.end;}else if(x.start<=e)e=Math.max(e,x.end);else{spans.put(new JSONArray().put(s).put(e));s=x.start;e=x.end;}}if(s>=0)spans.put(new JSONArray().put(s).put(e));
-   o.put("available",true).put("total",r.uniqueDuration).put("first",r.firstUse).put("last",r.lastUse).put("apps",apps).put("spans",spans).put("appCount",r.totals.size());
+   o.put("available",!r.sessions.isEmpty()).put("total",r.uniqueDuration).put("first",r.firstUse).put("last",r.lastUse).put("apps",apps).put("spans",spans).put("appCount",r.totals.size());
   }else o.put("available",false).put("apps",apps).put("spans",spans);
   String key=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(start));JSONObject entry=diary.get(key);
   return o.put("tasks",tasks.finished(start,end)).put("diary",DiaryStore.preview(entry.getString("text"))).put("diaryLength",entry.getString("text").length());
@@ -202,7 +225,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
      JSONObject parsed=new JSONObject(input);final int count=parsed.getJSONArray("records").length();final JSONArray taskRows=parsed.optJSONArray("tasks");final JSONArray diaryRows=parsed.optJSONArray("diary");final JSONObject reviewRows=parsed.optJSONObject("review");
      runOnUiThread(new Runnable(){public void run(){
       new AlertDialog.Builder(MainActivity.this).setTitle("백업 복원")
-       .setMessage("수면 "+count+"개"+(taskRows==null?"":", 할 일 "+taskRows.length()+"개")+(diaryRows==null?"":", 일기 "+diaryRows.length()+"일")+"를 현재 기록에 추가할게. 같은 기록과 이미 일기가 있는 날은 건너뛰고, 수면 시간이 겹치면 복원을 중단해."+(reviewRows!=null?"\n활동·목표·분류 설정은 기존 설정이 없을 때만 복원해. 실행 중인 타이머와 사용시간 캐시는 제외돼.":""))
+       .setMessage("수면 "+count+"개"+(taskRows==null?"":", 할 일 "+taskRows.length()+"개")+(diaryRows==null?"":", 일기 "+diaryRows.length()+"일")+"를 현재 기록에 추가할게. 같은 기록과 이미 일기가 있는 날은 건너뛰고, 수면 시간이 겹치면 복원을 중단해."+(reviewRows!=null?"\n활동·목표·분류 설정은 기존 설정이 없을 때만 복원해. 실행 중인 타이머와 앱 사용 기록은 제외돼.":""))
        .setNegativeButton("취소",null)
        .setPositiveButton("복원",new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int which){
         new Thread(new Runnable(){public void run(){
