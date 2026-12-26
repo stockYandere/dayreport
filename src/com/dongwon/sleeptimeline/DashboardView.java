@@ -443,11 +443,8 @@ final class DashboardView extends View {
             // 시간대에 잘라 그리기 전에 원래 수면 기록 단위로 선택한다.
             if(erasing)for(long[] span:sleepIn(erasePreview,start,start+HOUR_MS))
                 drawSpan(canvas,bar,across,start,span,0xfffb8b98,"지우기",true);
-            Models.AppTotal[] slots=tenMinuteSlots(day,hour);
-            for(int i=0;i<slots.length;i++)if(slots[i]!=null){
-                for(long[] span:slotSpans(slots[i],start,i)){
-                    drawSpan(canvas,bar,across,start,span,slots[i].app.color,slots[i].app.label,false);
-                }
+            for(AppRun run:appRuns(tenMinuteSlots(day,hour),start)){
+                drawSpan(canvas,bar,across,start,run.span,run.app.color,run.app.label,false);
             }
             // 짧은 앱 사용도 10분 단위 앱 표시 위에 얇은 금색 눈금으로 남긴다.
             paint.setColor(0xffffcd75);
@@ -479,6 +476,78 @@ final class DashboardView extends View {
         }
     }
 
+    // 연속한 같은 패키지의 칸만 묶는다. 빈 시간, 다른 앱, 정각은 넘지 않는다.
+    static final class AppRun {
+        final Models.AppMeta app;
+        final long[] span;
+        AppRun(Models.AppMeta app,long[] span){this.app=app;this.span=span;}
+    }
+
+    static List<AppRun> appRuns(Models.AppTotal[] slots,long start){
+        List<AppRun> result=new ArrayList<>();
+        AppRun last=null;
+        for(int i=0;i<slots.length;i++){
+            if(slots[i]==null)continue;
+            Models.AppMeta app=slots[i].app;
+            for(long[] span:slotSpans(slots[i],start,i)){
+                if(last!=null && last.span[1]==span[0] && app.packageName.equals(last.app.packageName)){
+                    last.span[1]=span[1];
+                }else{
+                    last=new AppRun(app,span);
+                    result.add(last);
+                }
+            }
+        }
+        return result;
+    }
+
+    // 이름이 다 들어가지 않을 때만 짧은 이름을 쓴다. 한글과 이모지를 중간에서 자르지 않는다.
+    static String shortAppName(String name,int count){
+        if("YouTube".equalsIgnoreCase(name))return count==1?"Y":"YT";
+        java.text.BreakIterator it=java.text.BreakIterator.getCharacterInstance(Locale.KOREA);
+        it.setText(name);
+        int end=it.next(count);
+        return end==java.text.BreakIterator.DONE?name:name.substring(0,end).trim();
+    }
+
+    private void drawAppName(Canvas canvas,RectF fill,int color,String label,boolean across){
+        if(label==null)return;
+        String name=label.trim();
+        if(name.isEmpty())return;
+        // 가로 보기에서는 긴 세로 막대의 길이 방향을 따라 쓴다.
+        boolean rotate=across && fill.height()>fill.width();
+        float width=(rotate?fill.height():fill.width())-dp(2);
+        float height=(rotate?fill.width():fill.height())-dp(1);
+        if(width<dp(4)||height<dp(8))return;
+        paint.setTypeface(Typeface.create("sans",Typeface.BOLD));
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setColor(labelColor(color));
+        float max=Math.min(Math.min(sp(10),dp(12)),height*.82f);
+        float min=Math.min(max,dp(8));
+        if(!fitName(name,width,max,min)){
+            String brief=shortAppName(name,2);
+            if(!fitName(brief,width,max,min)){
+                brief=shortAppName(name,1);
+                if(!fitName(brief,width,max,min))return;
+            }
+            name=brief;
+        }
+        canvas.save();
+        canvas.clipRect(fill);
+        canvas.translate(fill.centerX(),fill.centerY());
+        if(rotate)canvas.rotate(-90);
+        canvas.drawText(name,0,-(paint.ascent()+paint.descent())/2,paint);
+        canvas.restore();
+    }
+
+    private boolean fitName(String name,float width,float max,float min){
+        for(float size=max;;size=Math.max(min,size-dp(1))){
+            paint.setTextSize(size);
+            if(paint.measureText(name)<=width)return true;
+            if(size<=min)return false;
+        }
+    }
+
     private void drawSpan(Canvas canvas,RectF bar,boolean across,long start,long[] span,int color,String label,boolean isSleep){
         float from=(float)(span[0]-start)/HOUR_MS,to=(float)(span[1]-start)/HOUR_MS;
         RectF fill=new RectF(bar);
@@ -491,10 +560,14 @@ final class DashboardView extends View {
         }
         paint.setColor(color);
         canvas.drawRect(fill,paint);
+        if(!isSleep){
+            drawAppName(canvas,fill,color,label,across);
+            return;
+        }
         if(fill.height()<sp(11)||fill.width()<sp(20))return;
         String range=minuteRange(span[0],span[1],start);
         String text=label+"  "+range;
-        if(textWidth(text,9)+dp(6)>fill.width())text=isSleep?label:range;
+        if(textWidth(text,9)+dp(6)>fill.width())text=label;
         if(textWidth(text,9)+dp(5)<=fill.width())
             drawText(canvas,text,fill.centerX(),fill.centerY()+sp(3),9,labelColor(color),true,Paint.Align.CENTER);
     }
@@ -543,10 +616,15 @@ final class DashboardView extends View {
         return out;
     }
 
-    // 밝은 색(주황·노랑·초록 등) 위에는 어두운 글자, 어두운 색(빨강·파랑·남색·보라) 위에는 흰 글자.
+    // 빨강과 하늘색에서도 작은 글자가 잘 보이도록 상대 휘도로 글자색을 정한다.
     static int labelColor(int color) {
         int r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
-        return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? BG : -1;
+        double l=0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b);
+        return l>0.179 ? 0xff000000 : 0xffffffff;
+    }
+    private static double linear(int channel){
+        double s=channel/255.0;
+        return s<=0.04045?s/12.92:Math.pow((s+0.055)/1.055,2.4);
     }
 
     static final int SLOTS_PER_HOUR = 6;

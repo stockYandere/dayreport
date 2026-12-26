@@ -1,4 +1,10 @@
-# dayreport 3.13.0
+# dayreport 3.13.1
+
+- 시간대의 색 막대 안에 사용한 앱 이름을 표시한다. 같은 시간 안에서 같은 앱을 연속으로 쓰면 10분 경계를 넘어 이름을 한 번만 표시한다. 기존의 10분별 대표 앱 선정과 사용시간 집계는 유지한다.
+- 공간이 좁으면 글자 크기를 줄인 다음 짧은 이름을 쓴다. 한 글자도 들어가지 않는 짧은 막대에는 색만 표시한다. 시간을 누르면 전체 앱 목록을 볼 수 있다.
+- 3.13.0은 앱을 열면 업데이트를 확인한다. 더 이전 버전이라면 [최신 설치 파일](https://raw.githubusercontent.com/stockYandere/dayreport/ccr-9f75daea-5kn4k2/updates/dayreport-3131.apk)을 받아 기존 앱 위에 설치한다.
+
+## 3.13.0
 
 기존 앱을 삭제하면 저장한 기록이 사라진다. 3.12.0 이하에서는 [3.13.0 설치 파일](https://raw.githubusercontent.com/stockYandere/dayreport/ccr-9f75daea-5kn4k2/updates/dayreport-3130.apk)을 한 번 직접 받아 기존 앱 위에 설치한다.
 
