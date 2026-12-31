@@ -64,6 +64,7 @@ final class DashboardView extends View {
     private final RectF permissionRect;
     private final RectF previousPageRect;
     private final RectF refreshRect;
+    private final RectF blockRect=new RectF();
     private final RectF historyRect=new RectF(), filterRect=new RectF();
     private boolean showAllApps;
     private int safeInsetBottom;
@@ -85,6 +86,7 @@ final class DashboardView extends View {
 
     interface Actions {
         void openUsageAccessSettings();
+        void openBlockSettings();
 
         void refreshData();
         void pickUsageDay(long selected);
@@ -230,7 +232,7 @@ final class DashboardView extends View {
         float dp2 = dp(56.0f);
         float height = (getHeight() - this.safeInsetBottom) - dp2;
         float dp3 = this.safeInsetTop + dp(10.0f);
-        drawText(canvas, "사용시간", dp, dp3 + dp(27.0f), 25.0f, TEXT, true, Paint.Align.LEFT);
+
         this.refreshRect.set(width - dp(70.0f), dp3, width, dp(38.0f) + dp3);
         drawRoundRect(canvas, this.refreshRect, dp(18.0f), CARD_2);
         drawText(canvas, this.loading ? "읽는 중" : "새로고침", this.refreshRect.centerX(), this.refreshRect.centerY() + dp(5.0f), 11.0f, this.loading ? SUBTLE : BLUE, true, Paint.Align.CENTER);
@@ -243,6 +245,14 @@ final class DashboardView extends View {
             drawRoundRect(canvas,historyRect,dp(16),CARD_2);
             drawText(canvas,label,historyRect.centerX(),historyRect.centerY()+dp(4),11,BLUE,true,Paint.Align.CENTER);
         }
+        float right=(permissionGranted?historyRect.left:refreshRect.left)-dp(6);
+        blockRect.set(right-dp(60),dp3,right,refreshRect.bottom);
+        boolean active=AppBlockService.connected;
+        drawRoundRect(canvas,blockRect,dp(18),CARD_2);
+        drawText(canvas,active?"차단 중":"앱 차단",blockRect.centerX(),blockRect.centerY()+dp(4),
+                 Math.min(11,dp(13)/sp(1)),active?0xff7be3bc:BLUE,true,Paint.Align.CENTER);
+        float titleSize=Math.min(25,(blockRect.left-dp-dp(6))/sp(4.2f));
+        if(titleSize>=10)drawText(canvas,"사용시간",dp,dp3+dp(19)+sp(titleSize)*.34f,titleSize,TEXT,true,Paint.Align.LEFT);
         float drawDateSelector = drawDateSelector(canvas, dp, width, dp3 + dp(46.0f));
         float dp4 = height - dp(10.0f);
         if (!this.permissionGranted) {
@@ -1213,6 +1223,7 @@ final class DashboardView extends View {
 
     private void handleTap(float f, float f2) {
         int i;
+        if(blockRect.contains(f,f2)){actions.openBlockSettings();return;}
         if(historyRect.contains(f,f2)){
             actions.pickUsageDay(selectedDay<days.size()?days.get(selectedDay).dayStart:0);
             return;

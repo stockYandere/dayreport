@@ -2,4 +2,6 @@
     <string name="app_name">dayreport</string>
     <string name="widget_description">할 일 · O 완료 / X 안 함</string>
     <string name="sleep_widget_description">수면 시작 · 일시 중지 · 재개 · 기록 정지</string>
+    <string name="block_name">dayreport 앱 차단</string>
+    <string name="block_description">하스스톤과 쿠팡이츠를 열면 홈으로 이동합니다. Google Play에서 두 앱의 이름과 설치 버튼이 함께 보이면 뒤로 이동합니다. 화면 내용은 차단 판단에만 사용하며 저장하거나 전송하지 않습니다. 설치 자체를 막는 기능은 아닙니다.</string>
 </resources>

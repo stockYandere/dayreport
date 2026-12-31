@@ -30,9 +30,21 @@ public class MainActivity extends Activity implements DashboardView.Actions {
  // 잠금 화면 버튼을 쓰려면 Android 13부터 알림 권한이 필요하다. 거절해도 앱·위젯 버튼은 동작한다.
  void askNotificationPermission(){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},12);}
  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);SleepRecorder.update(this);}
- protected void onResume(){super.onResume();AppUpdates.resume(this);SleepRecorder.update(this);if(dashboard!=null)refreshData();if(web!=null&&webReady)web.evaluateJavascript("window.refresh&&refresh()",null);}
+ protected void onResume(){super.onResume();AppUpdates.resume(this);SleepRecorder.update(this);if(dashboard!=null){dashboard.invalidate();refreshData();}if(web!=null&&webReady)web.evaluateJavascript("window.refresh&&refresh()",null);}
  public void onBackPressed(){if(web.getVisibility()==View.VISIBLE)web.evaluateJavascript("window.back&&back()",null);else if(!dashboard.backToTimeline())finish();}
  protected void onDestroy(){generation++;executor.shutdownNow();if(web!=null){web.removeJavascriptInterface("Native");web.destroy();}if(store!=null)store.close();super.onDestroy();}
+ public void openBlockSettings(){
+  if(isFinishing()||isDestroyed())return;
+  boolean active=AppBlockService.connected;
+  new AlertDialog.Builder(this)
+   .setTitle(active?"앱 차단 중":"앱 차단 켜기")
+   .setMessage("하스스톤 · 쿠팡이츠\n\n두 앱을 열면 홈으로 이동해. Play 스토어에서 앱 이름과 설치 버튼을 함께 감지하면 뒤로 가. 다른 경로로 설치될 수 있어.\n\n접근성 권한으로 화면을 읽고 이동할 수 있어. 차단용 화면 내용은 저장하거나 전송하지 않아.\n\n"+(active?"접근성 서비스를 끄면 차단이 풀려.":"접근성 → 설치된 앱 → dayreport 앱 차단을 켜 줘."))
+   .setNegativeButton("닫기",null)
+   .setPositiveButton("접근성 설정",(dialog,which)->{
+    try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}
+    catch(ActivityNotFoundException e){Toast.makeText(this,"설정에서 접근성을 열어 줘.",Toast.LENGTH_LONG).show();}
+   }).show();
+ }
  public void openUsageAccessSettings(){try{startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));}}
  private long historyEnd;
  public void pickUsageDay(long selected){
@@ -170,6 +182,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   return o.put("tasks",tasks.finished(start,end)).put("diary",DiaryStore.preview(entry.getString("text"))).put("diaryLength",entry.getString("text").length());
  }
  public class Bridge {
+  @JavascriptInterface public void openBlockSettings(){runOnUiThread(()->MainActivity.this.openBlockSettings());}
   @JavascriptInterface public void checkUpdate(){runOnUiThread(()->AppUpdates.check(MainActivity.this,true));}
   @JavascriptInterface public void dashboard(int page){showDashboard(page);}
   @JavascriptInterface public void dashboardAt(int page,long day){showDashboard(page,day);}
