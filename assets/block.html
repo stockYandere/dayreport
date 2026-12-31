@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>앱 차단</title>
+<style>
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+:root{color-scheme:dark;background:#10131b;color:#eef1fa;font:14px/1.5 sans-serif}
+body{margin:0;padding:10px 14px 8px;height:100vh;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+[hidden]{display:none!important}header,.row,.entry{display:flex;gap:8px;align-items:center}header{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:15px}p,small{color:#aab3c8;font-size:12px}
+button,input{border:0;border-radius:10px;font:inherit;color:inherit;background:#232b3e;padding:9px 12px}
+button{font-weight:600;white-space:nowrap;flex-shrink:0;cursor:pointer}
+button:active{background:#394766}button:disabled{color:#828ba1}
+input{width:100%;background:#191f2d;border:1px solid #323e56}
+:focus-visible{outline:2px solid #aca8ff;outline-offset:-2px}
+#state{color:#ffcd87;font-size:12px}#state.on{color:#83e4c2}
+#settings{font-size:12px;color:#c1cfff;padding:8px 10px}
+nav{display:flex;gap:3px;padding:3px;border-radius:12px;background:#191e2b}
+nav button{flex:1;padding:8px 2px;font-size:13px;background:none;color:#acb6ca}
+nav [aria-selected=true]{color:white;background:#333c59}
+main{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+section{display:flex;flex-direction:column;gap:10px;padding-bottom:8px}
+.info{background:#1a2030;border-radius:12px;padding:12px}
+.info strong{display:block;color:#cbd6ff;font-size:13px;margin-bottom:4px}
+.entry{padding:11px 2px;border-bottom:1px solid #252d40}
+.entry>div{flex:1;overflow-wrap:anywhere}.entry b,.entry small{display:block}
+.entry small{font-size:11px;margin-top:2px}.entry button{color:#c1cfff;font-size:13px}
+.entry span{font-size:12px;color:#aaa8ff}
+#count{color:#b8b7ff}.primary{color:#10131b;background:#b9b9ff;width:100%}
+label{font-size:13px;font-weight:600;margin-top:2px}
+#pkg{overflow-wrap:anywhere;color:#b8c9ff}
+#notice{position:fixed;left:12px;right:12px;bottom:10px;background:#dce3ff;color:#101527;padding:12px;border-radius:12px;text-align:center;overflow-wrap:anywhere}
+@media(max-height:380px){header{display:none}body{padding-top:4px;gap:4px}nav button{padding:4px}}
+</style></head>
+<body>
+<header><div class="row"><h1>앱 차단</h1><span id="state"></span></div><div class="row"><button id="settings" onclick="Block.settings()">접근성 설정</button><button onclick="Block.closePage()">닫기</button></div></header>
+<nav><button onclick="showTab(0)">차단 목록 <span id="count"></span></button><button onclick="showTab(1)">설치된 앱</button><button onclick="showTab(2)">링크 추가</button></nav>
+<main>
+<section>
+<div class="info"><strong id="headline"></strong><p id="explain"></p></div>
+<div id="saved"></div>
+<p>한 번 추가하면 앱 안에서 해제할 수 없어. 접근성 서비스를 끄면 모든 차단이 멈춰.</p>
+<p>차단용 화면 내용은 저장하거나 전송하지 않아. 설치 자체는 막을 수 없고 스토어 화면에 따라 감지를 놓칠 수 있어.</p>
+</section>
+<section hidden>
+<input type="search" id="search" placeholder="앱 이름 또는 패키지 검색" aria-label="설치된 앱 검색" oninput="filterApps()">
+<p>설정, 홈, 전화 등 필수 앱은 제외돼. 추가 전 앱 이름을 확인해 줘.</p>
+<div id="apps"></div>
+</section>
+<section hidden>
+<p>Play 스토어에서 앱을 공유할 때 ‘dayreport 앱 차단’을 선택해도 돼.</p>
+<label for="link">Play 스토어 링크</label>
+<input type="url" id="link" placeholder="https://play.google.com/store/apps/details?id=…" oninput="linkChanged()" autocomplete="off">
+<small id="pkg"></small>
+<label for="name">스토어에 표시되는 앱 이름</label>
+<div class="row"><input id="name" maxlength="140" placeholder="직접 입력 또는 조회" oninput="validate()"><button id="lookup" onclick="lookup()" disabled>이름 조회</button></div>
+<p>이름 조회를 누르면 이 앱의 패키지명만 Google Play에 보내. 실행은 패키지명으로, 설치 화면은 앱 이름으로 감지해.</p>
+<button id="confirm" class="primary" onclick="proposeLink()" disabled>차단 추가</button>
+<p>추가 후 앱 안에서 해제할 수 없어.</p>
+</section>
+</main>
+<div id="notice" role="status" hidden></div>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+let saved=new Map(), apps=null, current=0, selected='', pending='', tick;
+function notifyUser(text){
+ el('notice').textContent=text;el('notice').hidden=false;
+ clearTimeout(tick);tick=setTimeout(()=>el('notice').hidden=true,2800);
+}
+function start(link){
+ if(link!==null){
+  el('link').value=link;showTab(2);linkChanged();
+  if(!link)notifyUser('Google Play의 앱 상세 링크를 공유해 줘.');
+ }else showTab(0);
+}
+function showTab(i){
+ current=i;
+ document.activeElement.blur();
+ document.querySelectorAll('section').forEach((s,j)=>s.hidden=i!==j);
+ document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-selected',i===j));
+ document.querySelector('main').scrollTop=0;
+ if(i===1){el('apps').textContent='앱 목록을 불러오는 중…';Block.installed()}
+}
+function statusChanged(on, entries){
+ saved=new Map(entries);
+ el('count').textContent=saved.size;
+ el('state').className=on?'on':'';
+ el('state').textContent=on?'차단 중':'꺼짐';
+ el('headline').textContent=on?'등록한 앱을 열면 홈으로 이동해':'접근성 설정에서 차단을 켜 줘';
+ el('explain').textContent=on?'Play 스토어에서 앱 이름과 설치 버튼을 감지하면 뒤로 이동해.':'설치된 앱 → dayreport 앱 차단을 켜면 화면을 읽고 홈이나 이전 화면으로 이동할 수 있어.';
+ el('saved').textContent='';
+ entries.slice().sort((a,b)=>a[1].localeCompare(b[1],'ko')).forEach(([id,name])=>entry('saved',id,name));
+ if(current===1&&apps)filterApps();
+ validate();
+}
+function entry(container,id,name){
+ const line=document.createElement('div'),left=document.createElement('div');
+ line.className='entry';line.append(left);
+ const b=document.createElement('b'),small=document.createElement('small');
+ b.textContent=name;small.textContent=id;left.append(b,small);
+ if(container==='apps'&&!saved.has(id)){
+  const add=document.createElement('button');add.textContent='＋ 추가';add.onclick=()=>Block.propose(id,name,'');line.append(add);
+ }else{
+  const badge=document.createElement('span');badge.textContent='등록됨';line.append(badge);
+ }
+ el(container).append(line);
+}
+function installedReady(rows){
+ apps=rows&&rows.sort((a,b)=>a[1].localeCompare(b[1],'ko'));filterApps();
+}
+function filterApps(){
+ const q=el('search').value.toLowerCase().trim();
+ el('apps').textContent='';
+ if(!apps){el('apps').textContent='설치된 앱을 다시 열어 줘.';return}
+ apps.filter(([id,n])=>(n+' '+id).toLowerCase().includes(q)).forEach(([id,n])=>entry('apps',id,n));
+ if(!el('apps').childElementCount)el('apps').textContent='일치하는 앱이 없어. 링크 추가를 이용해 줘.';
+}
+function linkChanged(){
+ selected=Block.parse(el('link').value);
+ el('name').value='';validate();
+}
+function validate(){
+ const exists=saved.has(selected);
+ el('pkg').textContent=selected?(selected+(exists?' · 이미 등록됨':'')):(el('link').value?'앱 상세 링크 한 개를 입력해 줘.':'');
+ el('lookup').disabled=!!pending||!selected||exists;
+ el('confirm').disabled=!selected||exists||!el('name').value.trim();
+}
+function lookup(){
+ pending=selected;el('lookup').textContent='조회 중';validate();Block.lookup(el('link').value);
+}
+function lookupDone(id,name){
+ pending='';el('lookup').textContent='이름 조회';
+ if(id===selected||!id){
+  if(!name)notifyUser('이름을 찾지 못했어. 직접 입력해 줘.');
+  else if(!el('name').value.trim())el('name').value=name;
+ }
+ validate();
+}
+function proposeLink(){Block.propose(selected,el('name').value.trim(),el('link').value)}
+function added(name){
+ el('link').value='';linkChanged();el('search').value='';showTab(0);notifyUser(name+' 추가 완료');
+}
+</script></body></html>

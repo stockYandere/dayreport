@@ -1,6 +1,8 @@
 package com.dongwon.sleeptimeline;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Handler;
@@ -10,9 +12,23 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Toast;
 
-/** Opt-in, limited by res/xml/app_block.xml to Play and two launch targets. */
+/** Opt-in, limited to Play and locally selected packages. */
 public final class AppBlockService extends AccessibilityService {
     static volatile boolean connected;
+    private BlockCatalog catalog;
+    private final SharedPreferences.OnSharedPreferenceChangeListener changes = (p, key) -> {
+        if (connected) configure();
+    };
+
+    private void configure() {
+        catalog = BlockStore.load(this);
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info != null) {
+            info.packageNames = catalog.packages();
+            setServiceInfo(info);
+        }
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long nextStore, nextHome, nextNotice;
     private boolean pending;
@@ -30,11 +46,13 @@ public final class AppBlockService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
-            if (BlockRules.blocked(String.valueOf(root.getPackageName()))) goHome();
+            if (catalog.contains(String.valueOf(root.getPackageName()))) goHome();
         } finally { root.recycle(); }
     };
 
     @Override protected void onServiceConnected() {
+        configure();
+        BlockStore.prefs(this).registerOnSharedPreferenceChangeListener(changes);
         connected = true;
     }
 
@@ -50,6 +68,7 @@ public final class AppBlockService extends AccessibilityService {
 
     private void disconnect() {
         connected = false;
+        BlockStore.prefs(this).unregisterOnSharedPreferenceChangeListener(changes);
         onInterrupt();
     }
 
@@ -63,7 +82,7 @@ public final class AppBlockService extends AccessibilityService {
         if (!connected || event == null || event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         long now = SystemClock.uptimeMillis();
-        if (BlockRules.blocked(pkg)) {
+        if (catalog.contains(pkg)) {
             handler.removeCallbacks(inspect);
             pending = false;
             if (now < nextHome) {
@@ -106,7 +125,7 @@ public final class AppBlockService extends AccessibilityService {
             if (!BlockRules.STORE.equals(String.valueOf(root.getPackageName()))) return;
             root.getBoundsInScreen(bounds);
             int top = bounds.top;
-            BlockRules rules = new BlockRules();
+            BlockRules rules = new BlockRules(catalog);
             remaining = 200;
             collect(root, rules, top, getResources().getDisplayMetrics().density, 0);
             // A window may have changed while traversing it.

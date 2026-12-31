@@ -1,7 +1,7 @@
 package com.dongwon.sleeptimeline;
 
 import java.util.ArrayList;
-import java.util.Locale;
+
 import java.util.regex.Pattern;
 
 /** One fresh matcher per Play window. Never persist or log its contents. */
@@ -10,16 +10,14 @@ final class BlockRules {
     static final String GAME = "com.blizzard.wtcg.hearthstone";
     static final String EATS = "com.coupang.mobile.eats";
 
-    static boolean blocked(String pkg) {
-        return GAME.equals(pkg) || EATS.equals(pkg);
-    }
+    private final BlockCatalog catalog;
+    BlockRules(BlockCatalog catalog) { this.catalog = catalog; }
 
     // Match whole names, including the Korean/English Play listing subtitles.
     // For merged accessibility labels only the leading title can identify an app.
-    private static final Pattern SPACE = Pattern.compile("[\\s\\p{Z}\\u200B\\u200E\\u200F]+");
     private static final Pattern PART = Pattern.compile("[,\\n·]");
     private static final Pattern TITLE = Pattern.compile(
-        "(?:하스스톤|hearthstone)[®™]?|(?:쿠팡이츠|coupangeats)(?:[-–—:](?:와우회원배달비0원|fooddelivery))?");
+        "(?:치지직(?:-chzzk)?|chzzk)|(?:하스스톤|hearthstone)[®™]?|(?:쿠팡이츠|coupangeats)(?:[-–—:](?:와우회원배달비0원|fooddelivery))?");
     private static boolean install(String s) {
         return "설치".equals(s) || "install".equals(s) || "다시설치".equals(s) || "reinstall".equals(s);
     }
@@ -31,10 +29,10 @@ final class BlockRules {
     void add(CharSequence label, int y) {
         if (label == null || label.length() == 0 || label.length() > 420) return;
         String[] parts = PART.split(label.toString(), 16);
-        boolean title = false, action = false;
+        boolean title = catalog.titleMatches(BlockCatalog.normalize(label.toString())), action = false;
         for (int i = 0; i < parts.length; i++) {
-            String part = SPACE.matcher(parts[i]).replaceAll("").toLowerCase(Locale.ROOT);
-            if (i == 0) title = TITLE.matcher(part).matches();
+            String part = BlockCatalog.normalize(parts[i]);
+            if (i == 0) title |= TITLE.matcher(part).matches() || catalog.titleMatches(part);
             if (install(part)) action = true;
         }
         if (title) titles.add(y);

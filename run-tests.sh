@@ -10,4 +10,4 @@ java -jar "$DIR/toolchain/ecj.jar" -nowarn -8 -cp "$JAR" -d "$OUT" "$DIR"/src/co
 for t in BlockRulesTest SleepLogicTest UnusedGapsTest RestoredUsageTest HourSegmentsTest AppRunTest DaySwipeTest UseBlocksTest AwakeGapsTest SleepSessionTest AutoConfirmTest WorkHoursTest DayChecksTest SleepEraseTest UsageArchiveTest UpdateFeedTest; do java -cp "$OUT:$JAR" com.dongwon.sleeptimeline.$t; done
 export TZ=Asia/Seoul NODE_PATH=${NODE_PATH:-/opt/node-tools/node_modules}
 mkdir -p "$DIR/output"
-for t in review-test review-ui-test logic-test records-update-test ui-test day-test diary-test recorder-test work-test; do node "$DIR/tests/$t.cjs"; done
+for t in block-test review-test review-ui-test logic-test records-update-test ui-test day-test diary-test recorder-test work-test; do node "$DIR/tests/$t.cjs"; done
