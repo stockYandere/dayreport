@@ -84,7 +84,7 @@ public final class BlockActivity extends Activity {
         JSONArray items = new JSONArray();
         for (Map.Entry<String,String> e: BlockStore.load(this).entries().entrySet())
             items.put(new JSONArray().put(e.getKey()).put(e.getValue()));
-        send("statusChanged",AppBlockService.connected+","+items);
+        send("statusChanged",AppBlockService.connected+","+items+","+EatsReward.left(this));
     }
 
     private final class Bridge {

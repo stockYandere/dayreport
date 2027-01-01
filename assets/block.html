@@ -39,7 +39,7 @@ label{font-size:13px;font-weight:600;margin-top:2px}
 <section>
 <div class="info"><strong id="headline"></strong><p id="explain"></p></div>
 <div id="saved"></div>
-<p>한 번 추가하면 앱 안에서 해제할 수 없어. 접근성 서비스를 끄면 모든 차단이 멈춰.</p>
+<p>쿠팡이츠는 하루 → 복기에서 목표를 달성하고 이용권을 쓰면 2시간 열려. 차단 목록에서 앱을 지울 수는 없어. 접근성 서비스를 끄면 모든 차단이 멈춰.</p>
 <p>차단용 화면 내용은 저장하거나 전송하지 않아. 설치 자체는 막을 수 없고 스토어 화면에 따라 감지를 놓칠 수 있어.</p>
 </section>
 <section hidden>
@@ -82,13 +82,20 @@ function showTab(i){
  document.querySelector('main').scrollTop=0;
  if(i===1){el('apps').textContent='앱 목록을 불러오는 중…';Block.installed()}
 }
-function statusChanged(on, entries){
+let rewardEnd;
+function statusChanged(on, entries, left=0){
+ clearTimeout(rewardEnd);
  saved=new Map(entries);
  el('count').textContent=saved.size;
  el('state').className=on?'on':'';
  el('state').textContent=on?'차단 중':'꺼짐';
  el('headline').textContent=on?'등록한 앱을 열면 홈으로 이동해':'접근성 설정에서 차단을 켜 줘';
  el('explain').textContent=on?'Play 스토어에서 앱 이름과 설치 버튼을 감지하면 뒤로 이동해.':'설치된 앱 → dayreport 앱 차단을 켜면 화면을 읽고 홈이나 이전 화면으로 이동할 수 있어.';
+ if(on&&left>0){
+  el('headline').textContent='쿠팡이츠 이용 중 · '+new Date(Date.now()+left).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+'까지';
+  el('explain').textContent='다른 앱은 계속 차단해.';
+  rewardEnd=setTimeout(()=>statusChanged(on,entries),left);
+ }
  el('saved').textContent='';
  entries.slice().sort((a,b)=>a[1].localeCompare(b[1],'ko')).forEach(([id,name])=>entry('saved',id,name));
  if(current===1&&apps)filterApps();

@@ -4,6 +4,9 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.SharedPreferences;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +42,35 @@ public final class AppBlockService extends AccessibilityService {
         checkStore();
     };
 
+    private boolean blocked(String pkg) {
+        return BlockRules.blocks(catalog,pkg,BlockRules.EATS.equals(pkg) && EatsReward.left(this)>0);
+    }
+    private final SharedPreferences.OnSharedPreferenceChangeListener rewards = (p,key) -> {
+        if ("end".equals(key)) scheduleExpiry();
+    };
+    // Handler delays exclude deep sleep. Reconcile the clock after wake-up.
+    private boolean listening;
+    private final BroadcastReceiver wake = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (EatsReward.prefs(context).contains("end")) scheduleExpiry();
+        }
+    };
+    private final Runnable expiry = this::scheduleExpiry;
+    private void scheduleExpiry() {
+        handler.removeCallbacks(expiry);
+        if (!connected) return;
+        long left=EatsReward.left(this);
+        if (left>0) {
+            handler.postDelayed(expiry,left);
+        } else {
+            handler.removeCallbacks(recheck);
+            handler.post(recheck);
+            handler.removeCallbacks(inspect);
+            pending=true;
+            handler.post(inspect);
+        }
+    }
+
     // Window changes can arrive before the new root is ready. Recheck once,
     // and only act if a target is actually in front at that point.
     private final Runnable recheck = () -> {
@@ -46,7 +78,7 @@ public final class AppBlockService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
-            if (catalog.contains(String.valueOf(root.getPackageName()))) goHome();
+            if (blocked(String.valueOf(root.getPackageName()))) goHome();
         } finally { root.recycle(); }
     };
 
@@ -54,6 +86,12 @@ public final class AppBlockService extends AccessibilityService {
         configure();
         BlockStore.prefs(this).registerOnSharedPreferenceChangeListener(changes);
         connected = true;
+        if (!listening) {
+            registerReceiver(wake,new IntentFilter(Intent.ACTION_SCREEN_ON));
+            listening=true;
+        }
+        EatsReward.prefs(this).registerOnSharedPreferenceChangeListener(rewards);
+        scheduleExpiry();
     }
 
     @Override public boolean onUnbind(Intent intent) {
@@ -68,6 +106,9 @@ public final class AppBlockService extends AccessibilityService {
 
     private void disconnect() {
         connected = false;
+        if (listening) { unregisterReceiver(wake); listening=false; }
+        EatsReward.prefs(this).unregisterOnSharedPreferenceChangeListener(rewards);
+        handler.removeCallbacks(expiry);
         BlockStore.prefs(this).unregisterOnSharedPreferenceChangeListener(changes);
         onInterrupt();
     }
@@ -82,7 +123,7 @@ public final class AppBlockService extends AccessibilityService {
         if (!connected || event == null || event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
         long now = SystemClock.uptimeMillis();
-        if (catalog.contains(pkg)) {
+        if (blocked(pkg)) {
             handler.removeCallbacks(inspect);
             pending = false;
             if (now < nextHome) {
@@ -125,7 +166,7 @@ public final class AppBlockService extends AccessibilityService {
             if (!BlockRules.STORE.equals(String.valueOf(root.getPackageName()))) return;
             root.getBoundsInScreen(bounds);
             int top = bounds.top;
-            BlockRules rules = new BlockRules(catalog);
+            BlockRules rules = new BlockRules(catalog, EatsReward.left(this)>0);
             remaining = 200;
             collect(root, rules, top, getResources().getDisplayMetrics().density, 0);
             // A window may have changed while traversing it.

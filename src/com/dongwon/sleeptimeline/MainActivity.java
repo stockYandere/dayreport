@@ -184,6 +184,20 @@ public class MainActivity extends Activity implements DashboardView.Actions {
   @JavascriptInterface public String diary(String day){try{return diary.get(day).put("ok",true).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String saveDiary(String day,String text){try{long now=System.currentTimeMillis();diary.save(day,text,now);return new JSONObject().put("ok",true).put("updated",now).toString();}catch(Exception e){return error(e);}}
   @JavascriptInterface public String diaryList(){try{return new JSONObject().put("ok",true).put("entries",diary.list()).toString();}catch(Exception e){return error(e);}}
+  @JavascriptInterface public String eatsReward(String action,String input){
+   try{return EatsReward.update(MainActivity.this,action,new JSONObject(input)).toString();}
+   catch(Exception e){return error(e);}
+  }
+  @JavascriptInterface public void openEats(){
+   runOnUiThread(()->{
+    if(EatsReward.left(MainActivity.this)<=0)return;
+    try{
+     Intent i=getPackageManager().getLaunchIntentForPackage(BlockRules.EATS);
+     if(i==null)i=new Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+BlockRules.EATS)).setPackage(BlockRules.STORE);
+     startActivity(i);
+    }catch(Exception e){notifyUI("쿠팡이츠를 직접 열어 줘. 이용 시간은 시작됐어.");}
+   });
+  }
   @JavascriptInterface public String reviewData(){
    try{return ReviewStore.read(MainActivity.this).toString();}catch(Exception e){return error(e);}
   }

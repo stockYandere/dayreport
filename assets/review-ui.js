@@ -44,6 +44,79 @@ const Growth=(()=>{
  function button(title,action,cls=''){
   return `<button class="small ${cls}" onclick="Growth.${action}">${title}</button>`;
  }
+ let reward=null,expires=0;
+ const epochDay=t=>Date.parse(Logic.key(t)+'T00:00:00Z')/86400000;
+ function rewards(action,params={}){
+  return call('eatsReward',action,JSON.stringify({day:epochDay(model.current),...params}));
+ }
+ function syncReward(){
+  // Initial render happens before sleep records arrive. Wait for the wake-day boundary.
+  if(typeof window.Native?.eatsReward!=='function'||!data.ok||busy)return;
+  const rows=model.rows.map(r=>({d:epochDay(r.d),done:r.goals.filter(g=>g.done).map(g=>g.id)})).reverse();
+  reward=rewards('sync',{rows});
+  if(!reward?.ok)return;
+  expires=Date.now()+reward.left;
+  if(reward.earned)toast('쿠팡이츠 이용권 '+reward.earned+'장 적립!');
+ }
+ function rewardCard(){
+  if(!reward)return '';
+  if(!reward.ok)return '<p class="gr-warn">이용권을 확인하지 못했어. 새로고침해 줘.</p>';
+  const ids=reward.ids,goals=model.rows[0].goals.filter(g=>ids.includes(g.id));
+  const done=goals.filter(g=>g.done).length,paid=reward.last===epochDay(model.current);
+  const hint=!ids.length?'목표를 모두 달성한 날마다 2시간 이용권 1장':
+   goals.length!==ids.length?'종료한 목표가 있어. 보상 목표를 다시 골라 줘.':
+   paid?'오늘 1장 적립 완료':'오늘 '+done+'/'+ids.length+' · '+(ids.length-done)+'개 남음';
+  const clock=reward.left>0?'<span id="eatsClock" class="gr-good">'+remaining()+'</span>':'';
+  const use=reward.left>0?button('열기','openEats()','marked'):
+   reward.passes?button(reward.connected?'이용권 사용':'차단 켜기','redeem()','marked'):'';
+  const action=button(ids.length?'목표 변경':'목표 선택','pickReward()');
+  return '<section class="gr-box eats"><div class="row between"><b>쿠팡이츠 이용권 · '+reward.passes+'장</b>'+action+'</div>'+
+   '<div class="row between"><span>'+hint+(clock?'<br>'+clock:'')+'</span>'+use+'</div></section>';
+ }
+ function remaining(){
+  const sec=Math.max(0,Math.ceil((expires-Date.now())/1000));
+  return Math.floor(sec/3600)+':'+String(Math.floor(sec/60)%60).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')+' 남음';
+ }
+ setInterval(()=>{
+  if(document.hidden||tab!=='report'||!reward?.ok)return;
+  if(raw?.state.running && reward.ids.length && !$('#modal').open && $('#grClock') &&
+     model && Date.now()-model.rows[0].e>=15000 && reward.last!==epochDay(model.current)){
+   const scroll=$('.gr-scroll')?.scrollTop||0;
+   render();
+   if($('.gr-scroll'))$('.gr-scroll').scrollTop=scroll;
+  }
+  if(!reward?.left||!$('#eatsClock'))return;
+  if(Date.now()>=expires){if(!$('#modal').open)render();return}
+  $('#eatsClock').textContent=remaining();
+ },1000);
+ function pickReward(){
+  const list=model.rows[0].goals;
+  dialog('쿠팡이츠 보상 목표',
+   '<p>고른 목표를 모두 달성하면 하루 한 번 2시간 이용권이 쌓여. 사용할 때만 차단이 풀려.</p>'+
+   (list.length?list.map(g=>`<label class="eats-pick"><input type="checkbox" value="${g.id}" ${reward.ids.includes(g.id)?'checked':''}><span>${esc(g.title)}${g.c==='check'?'':' · '+g.min+'분'}</span></label>`).join('')+
+    '<p class="muted">오늘부터 적용돼. 이미 받은 이용권은 유지돼.</p>'+button('선택 저장','saveReward()','primary'):
+    '<p class="muted">아직 목표가 없어. 최소 목표를 추가한 뒤 골라 줘.</p>'+button('목표 추가','goals()','primary')));
+ }
+ function saveReward(){
+  const ids=Array.from(document.querySelectorAll('.eats-pick input:checked'),el=>Number(el.value));
+  if(!ids.length)return fail('목표를 한 개 이상 골라 줘.');
+  const result=rewards('set',{ids});
+  if(!result?.ok)return fail(result?.message||'목표를 저장하지 못했어.');
+  closeModal();render();
+ }
+ function redeem(){
+  if(!reward.connected){call('openBlockSettings');return}
+  dialog('이용권 1장을 쓸까?',
+   '<p>지금부터 2시간 동안 쿠팡이츠만 설치하고 열 수 있어. 주문 횟수와 금액은 제한되지 않아.</p>'+
+   '<p class="muted">설치 시간도 포함돼. 앱을 닫아도 시간은 계속 흘러.</p>'+
+   button('2시간 시작 · 쿠팡이츠 열기','startReward()','primary'));
+ }
+ function startReward(){
+  const r=rewards('use');
+  if(!r?.ok)return fail(r?.message||'이용권을 사용하지 못했어.');
+  closeModal();render();openEats();
+ }
+ function openEats(){call('openEats')}
  function report(r){
   const prior=model.rows.slice(offset+1,offset+8),base=r.current?prior.map(x=>x.comparable).filter(Boolean):prior.filter(x=>x.covered);
   const normal=R.avg(base,'phone'),usual=R.avg(base,'focus');
@@ -74,14 +147,14 @@ const Growth=(()=>{
     r.focus?R.names[biggest]+' 5분을 다음 최소 목표로 정해 보자.':'최소 목표를 하나 정해 보자. 예를 들면 차트 한 장 복기.';
   const list=xs=>xs.map(x=>`<p>${esc(x)}</p>`).join('');
   return `<div class="gr-stats">${[['목표 달성',pct(r.rate)],['휴대폰',r.seen?pretty(r.phone):'—'],['수면',pretty(r.sleep)]].map(([a,b])=>`<div>${a}<strong>${b}</strong></div>`).join('')}</div>`+
-   block('자동 복기',list(lines.length?lines:['아직 평가할 활동이 없어. 기록이 쌓이면 여기에 정리할게.'])+
+   (r.current?rewardCard():'')+block('자동 복기',list(lines.length?lines:['아직 평가할 활동이 없어. 기록이 쌓이면 여기에 정리할게.'])+
    `<div class="muted gr-base">${list(compare)}</div><div class="gr-tip"><b>${r.current?'다음 행동':'다음에 해볼 일'}</b> ${esc(tip)}</div>`,
    `<small>${r.current?'진행 중':'기록 기준'}</small>`)+goalList(r)+breakdown(r);
  }
  function goalList(r){
   let rows=r.goals.map(g=>{
    let status=g.c==='check'?(g.done?'완료':'체크'):Math.floor(g.value)+' / '+g.min+'분';
-   return `<div class="gr-goal"><span>${esc(g.title)}</span>${g.c==='check'?button(status,'check('+g.id+')',g.done?'marked':''):`<b class="${g.done?'gr-good':''}">${g.done?'✓ ':''}${status}</b>`}</div>`;
+   return `<div class="gr-goal"><span>${esc(g.title)}${r.current&&reward?.ids?.includes(g.id)?'<small class="gr-good">쿠팡이츠 목표</small>':''}</span>${g.c==='check'?button(status,'check('+g.id+')',g.done?'marked':''):`<b class="${g.done?'gr-good':''}">${g.done?'✓ ':''}${status}</b>`}</div>`;
   }).join('');
   return block('최소 목표'+(r.goals.length?' · '+r.done+'/'+r.goals.length:''),rows||'<p class="muted">매일 체크할 일이나 활동별 최소 시간을 등록해.</p>',button('목표 관리','goals()'));
  }
@@ -135,6 +208,7 @@ const Growth=(()=>{
   if(view===3||!supported())return renderReport();
   if(!raw&&!read())return html('<p>분석 자료를 읽지 못했어. 새로고침해 줘.</p>');
   model=R.build(raw,data.records,taskData.finished||[]);
+  syncReward();
   const r=model.rows[offset],weeklyView=view===2;
   const index=weeklyView?week:offset,first=1+week*7;
   const title=weeklyView?date(model.rows[first+6].d)+' – '+date(model.rows[first].d):dateLabel(r.d);
@@ -215,7 +289,7 @@ const Growth=(()=>{
  function setMode(mode){offset=week=0;commit(s=>s.mode=mode)}
  function work(){workHours()}
  function swipe(n){if(view===3||!supported())return false;move(n);return true}
- return {supported,reset,enter,nav,go,move,renderPage,start,stop,edit,saveLog,removeLog,confirmLog,check,goals,addGoal,endGoal,apps,saveApps,mode,setMode,work,swipe};
+ return {pickReward,saveReward,redeem,startReward,openEats,supported,reset,enter,nav,go,move,renderPage,start,stop,edit,saveLog,removeLog,confirmLog,check,goals,addGoal,endGoal,apps,saveApps,mode,setMode,work,swipe};
 })();
 function reviewReady(){
  if($('#modal').open)return;

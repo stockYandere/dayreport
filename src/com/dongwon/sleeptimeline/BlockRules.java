@@ -11,13 +11,22 @@ final class BlockRules {
     static final String EATS = "com.coupang.mobile.eats";
 
     private final BlockCatalog catalog;
-    BlockRules(BlockCatalog catalog) { this.catalog = catalog; }
+    private final boolean allowEats;
+    BlockRules(BlockCatalog catalog) { this(catalog,false); }
+    BlockRules(BlockCatalog catalog, boolean allowEats) {
+        this.catalog = catalog;
+        this.allowEats = allowEats;
+    }
+    static boolean blocks(BlockCatalog catalog, String pkg, boolean allowEats) {
+        return catalog.contains(pkg) && !(allowEats && EATS.equals(pkg));
+    }
 
     // Match whole names, including the Korean/English Play listing subtitles.
     // For merged accessibility labels only the leading title can identify an app.
     private static final Pattern PART = Pattern.compile("[,\\n·]");
+    private static final Pattern EATS_TITLE = Pattern.compile("(?:쿠팡이츠|coupangeats)(?:[-–—:](?:와우회원배달비0원|fooddelivery))?");
     private static final Pattern TITLE = Pattern.compile(
-        "(?:치지직(?:-chzzk)?|chzzk)|(?:하스스톤|hearthstone)[®™]?|(?:쿠팡이츠|coupangeats)(?:[-–—:](?:와우회원배달비0원|fooddelivery))?");
+        "(?:치지직(?:-chzzk)?|chzzk)|(?:하스스톤|hearthstone)[®™]?");
     private static boolean install(String s) {
         return "설치".equals(s) || "install".equals(s) || "다시설치".equals(s) || "reinstall".equals(s);
     }
@@ -32,7 +41,10 @@ final class BlockRules {
         boolean title = catalog.titleMatches(BlockCatalog.normalize(label.toString())), action = false;
         for (int i = 0; i < parts.length; i++) {
             String part = BlockCatalog.normalize(parts[i]);
-            if (i == 0) title |= TITLE.matcher(part).matches() || catalog.titleMatches(part);
+            if (i == 0) {
+                if (EATS_TITLE.matcher(part).matches()) title = !allowEats;
+                else title |= TITLE.matcher(part).matches() || catalog.titleMatches(part);
+            }
             if (install(part)) action = true;
         }
         if (title) titles.add(y);

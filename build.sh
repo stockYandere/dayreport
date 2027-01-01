@@ -26,10 +26,10 @@ if [ ! -s "$TASK_DIR/signing.jks" ]; then
  echo '업데이트에 필요한 기존 서명 키가 없습니다.' >&2
  exit 1
 fi
-"$BUILD_DIR/apksigner" sign --ks "$TASK_DIR/signing.jks" --ks-pass pass:sleep-timeline-local --key-pass pass:sleep-timeline-local --out "$TASK_DIR/output/v3.15.0-dayreport.apk" "$TASK_DIR/aligned.apk"
-"$BUILD_DIR/apksigner" verify --verbose "$TASK_DIR/output/v3.15.0-dayreport.apk"
-"$BUILD_DIR/aapt" dump badging "$TASK_DIR/output/v3.15.0-dayreport.apk"
+"$BUILD_DIR/apksigner" sign --ks "$TASK_DIR/signing.jks" --ks-pass pass:sleep-timeline-local --key-pass pass:sleep-timeline-local --out "$TASK_DIR/output/v3.16.0-dayreport.apk" "$TASK_DIR/aligned.apk"
+"$BUILD_DIR/apksigner" verify --verbose "$TASK_DIR/output/v3.16.0-dayreport.apk"
+"$BUILD_DIR/aapt" dump badging "$TASK_DIR/output/v3.16.0-dayreport.apk"
 
 if [ "${1:-}" = "--update" ]; then
- python3 "$TASK_DIR/prepare-update.py" "$BUILD_DIR" "$TASK_DIR/output/v3.15.0-dayreport.apk"
+ python3 "$TASK_DIR/prepare-update.py" "$BUILD_DIR" "$TASK_DIR/output/v3.16.0-dayreport.apk"
 fi

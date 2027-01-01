@@ -55,3 +55,10 @@
 .gr-scroll::-webkit-scrollbar-thumb,.gr-form::-webkit-scrollbar-thumb{background:#42516a;border-radius:4px}
 .gr-form{max-height:calc(100vh - 186px)}
 .gr-form [hidden]{display:none!important}
+.gr-box.eats{border:1px solid #335359;background:#192b33;padding:8px 12px}
+.gr-box.eats .row>span{min-width:0;font-size:12px;color:#b5c9d4}
+.gr-box.eats .row button{flex:none;white-space:nowrap}
+.gr-form .eats-pick{display:flex;flex-direction:row;align-items:center;gap:9px;min-height:40px;background:var(--panel);color:var(--text);font-size:14px;padding:8px 10px;border-radius:9px}
+.gr-form .eats-pick input{width:18px;height:18px;min-height:0;flex:none;accent-color:var(--nap);margin:0}
+.gr-form .eats-pick span{overflow-wrap:anywhere;min-width:0}
+.gr-goal small.gr-good{color:var(--nap)}
